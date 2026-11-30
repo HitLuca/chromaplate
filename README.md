@@ -210,9 +210,6 @@ scripts/  trace.py clean_svg.py build.py verify.py render.py make_base.py split_
 out/      direct/ (sample build + verify.png)   quickstart/ (made by the quick start)   external/ (alternative path)
 ```
 
-`CLAUDE.md` (working notes and invariants) and `HANDOFF.md` (project state and next steps) are for whoever
-continues the project.
-
 ## License
 
 [MIT](LICENSE)
