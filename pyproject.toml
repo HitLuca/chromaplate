@@ -1,0 +1,19 @@
+[project]
+name = "chromaplate"
+version = "0.1.0"
+description = "Flat artwork -> multi-colour 3D-print STLs (one per colour, with a black base)"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "shapely>=2.0",
+    "svgpathtools",
+    "trimesh",
+    "networkx",      # trimesh needs it for submesh/split
+    "mapbox-earcut", # trimesh needs it to triangulate the base outline
+    "pillow",        # trace.py + verify.py: image handling
+    "scipy",         # trace.py: background flood-fill
+    "vtracer>=1.0",  # trace.py: raster -> stacked-layer SVG
+]
+
+[tool.uv]
+package = false # scripts only, nothing to build
