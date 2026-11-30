@@ -1,0 +1,85 @@
+"""Build the multi-colour print straight from the cleaned SVG: one watertight STL per colour + a base.
+
+usage: uv run scripts/build.py data/03_cleaned.svg out [--height 200 | --width 165] [--base-thickness 0.6]
+
+Each colour's islands are extruded to --colour-height, sitting on a base that covers only the printed
+elements. The base goes into the --base-colour part (as a second shell under its islands) (default: the darkest colour). Writes
+out/<colour name>.stl and out/manifest.json (read by verify.py).
+"""
+import argparse
+import json
+import os
+import sys
+
+import shapely
+import trimesh
+from shapely.ops import unary_union
+
+from common import colour_name, load_colours, luminance, svg_to_size
+
+ap = argparse.ArgumentParser()
+ap.add_argument("svg"); ap.add_argument("outdir")
+g = ap.add_mutually_exclusive_group()
+g.add_argument("--width", type=float, help="artwork width in mm")
+g.add_argument("--height", type=float, help="artwork height in mm (default 200)")
+ap.add_argument("--colour-height", type=float, default=0.6, help="mm, thickness of the coloured layer")
+ap.add_argument("--base-thickness", type=float, default=0.6, help="mm, 0 = no base")
+ap.add_argument("--base-colour", default="auto", help="'auto' = darkest colour, '#hex', or 'none'")
+ap.add_argument("--close", type=float, default=0.01,
+                help="mm; grow-then-shrink that heals corner-to-corner touches (else meshes are non-manifold)")
+a = ap.parse_args()
+os.makedirs(a.outdir, exist_ok=True)
+t, h = a.base_thickness, a.colour_height
+if a.base_colour == "none":
+    t = 0
+
+geoms, s, centre = svg_to_size(load_colours(a.svg), a.width, None if a.width else (a.height or 200))
+GRID = 1e-4  # mm. STL stores float32: vertices closer than ~1e-5 mm collapse on export and break the seams, so snap to a grid
+snap = lambda g: shapely.set_precision(g, GRID)
+geoms = {k: snap(v.buffer(a.close).buffer(-a.close)) for k, v in geoms.items()}
+geoms = {k: v for k, v in geoms.items() if not v.is_empty}
+foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
+
+if a.base_colour == "auto":
+    base_c = min(geoms, key=luminance)
+elif a.base_colour == "none":
+    base_c = None
+else:
+    base_c = a.base_colour.lower()
+    if base_c not in geoms:
+        sys.exit(f"--base-colour {base_c} is not in the artwork; colours are: {', '.join(geoms)}")
+
+
+def prisms(geom, z0, z1):
+    ps = [geom] if geom.geom_type == "Polygon" else list(geom.geoms)
+    m = trimesh.util.concatenate([trimesh.creation.extrude_polygon(p, z1 - z0) for p in ps if p.area > 0])
+    m.apply_translation([0, 0, z0])
+    return trimesh.Trimesh(m.vertices, m.faces, process=True)
+
+
+names = {}
+for k in sorted(geoms, key=lambda k: -geoms[k].area):
+    names[k] = colour_name(k, names.values())
+
+parts = []
+for k, geom in geoms.items():
+    if k == base_c and t > 0:
+        # base colour: base footprint (0..t) and the islands stacked on it (t..t+h) as two closed shells touching at z=t.
+        # Not a boolean union: coplanar/coincident faces make booleans leave sliver faces that crack when STL rounds to
+        # float32. Two clean extrusions survive the round-trip, and slicers merge touching shells of one object.
+        mesh = trimesh.util.concatenate([prisms(foot, 0, t), prisms(geom, t, t + h)])
+    else:
+        mesh = prisms(geom, t, t + h)
+    fn = f"{names[k]}.stl"
+    mesh.export(os.path.join(a.outdir, fn))
+    parts.append({"name": names[k], "hex": k, "file": fn, "area_mm2": round(geom.area, 2),
+                  "has_base": k == base_c and t > 0,
+                  "z": [round(float(mesh.bounds[0][2]), 3), round(float(mesh.bounds[1][2]), 3)]})
+    print(f"{k} {names[k]:11s} {len(mesh.faces):7d} faces  z {parts[-1]['z'][0]}..{parts[-1]['z'][1]}")
+
+x0, y0, x1, y1 = foot.bounds
+# svg path is stored relative to the manifest so the project folder can be moved
+json.dump({"svg": os.path.relpath(a.svg, a.outdir), "mm_per_unit": s, "svg_centre": centre, "size_mm": [round(x1 - x0, 2), round(y1 - y0, 2)],
+           "colour_height": h, "base_thickness": t, "base_colour": base_c, "footprint_mm2": round(foot.area, 2), "parts": parts},
+          open(os.path.join(a.outdir, "manifest.json"), "w"), indent=1)
+print(f"{x1 - x0:.1f} x {y1 - y0:.1f} mm, base {t} mm ({'merged into ' + names[base_c] if base_c and t else 'none'}) -> {a.outdir}/")
