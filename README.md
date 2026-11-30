@@ -7,6 +7,15 @@ system so the parts load into a slicer already aligned.
 It is not a general image-to-3D tool. It expects flat areas of solid colour, not photos or shaded art.
 Everything runs locally.
 
+![The sample Christmas wreath next to the seven STL plates made from it, and all plates loaded together](docs/christmas_plates.png)
+
+*Sample input and a top-down render of the STLs the quick start produces from it.*
+
+![Angled 3D render of all the plates together, with a close-up showing the raised edges](docs/christmas_3d.png)
+
+*The same STLs seen at an angle, at true proportions, with a close-up of the edges (a render, not a photo of a print). Made with
+`uv run scripts/render.py out/quickstart docs/christmas_3d.png`.*
+
 Package manager: [uv](https://docs.astral.sh/uv/). `uv run` creates the venv and installs the
 dependencies from `pyproject.toml` on first use - there is no separate install step.
 
@@ -197,9 +206,13 @@ not be watertight, so expect to run the slicer's repair; `build.py` doesn't have
 ```
 data/     01_input_transparent.png  01_input_standin.jpg  02_stacked_external.svg  03_cleaned.svg
           (01_* = sample inputs for trace.py; 02 = anytosvg route; 04_cleaned.stl is git-ignored: supply your own for the external-STL route)
-scripts/  trace.py clean_svg.py build.py verify.py make_base.py split_stl.py common.py
+scripts/  trace.py clean_svg.py build.py verify.py render.py make_base.py split_stl.py common.py
 out/      direct/ (sample build + verify.png)   quickstart/ (made by the quick start)   external/ (alternative path)
 ```
 
 `CLAUDE.md` (working notes and invariants) and `HANDOFF.md` (project state and next steps) are for whoever
 continues the project.
+
+## License
+
+[MIT](LICENSE)
