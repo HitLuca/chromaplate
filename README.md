@@ -13,8 +13,7 @@ Everything runs locally.
 
 ![Angled 3D render of all the plates together, with a close-up showing the raised edges](docs/christmas_3d.png)
 
-*The same STLs seen at an angle, at true proportions, with a close-up of the edges (a render, not a photo of a print). Made with
-`uv run scripts/render.py out/quickstart docs/christmas_3d.png`.*
+*The same STLs seen at an angle, at true proportions, with a close-up of the edges (a render, not a photo of a print)
 
 Package manager: [uv](https://docs.astral.sh/uv/). `uv run` creates the venv and installs the
 dependencies from `pyproject.toml` on first use - there is no separate install step.
@@ -206,7 +205,7 @@ not be watertight, so expect to run the slicer's repair; `build.py` doesn't have
 ```
 data/     01_input_transparent.png  01_input_standin.jpg  02_stacked_external.svg  03_cleaned.svg
           (01_* = sample inputs for trace.py; 02 = anytosvg route; 04_cleaned.stl is git-ignored: supply your own for the external-STL route)
-scripts/  trace.py clean_svg.py build.py verify.py render.py make_base.py split_stl.py common.py
+scripts/  trace.py clean_svg.py build.py verify.py make_base.py split_stl.py common.py
 out/      direct/ (sample build + verify.png)   quickstart/ (made by the quick start)   external/ (alternative path)
 ```
 
