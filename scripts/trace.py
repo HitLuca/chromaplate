@@ -30,6 +30,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("image"); ap.add_argument("out")
 ap.add_argument("--palette", help="comma-separated #hex colours; default: detected")
 ap.add_argument("--max-colours", type=int, default=12, help="cap for the detected palette")
+ap.add_argument("--min-share", type=float, default=0.001,
+                help="a colour must cover at least this share of the artwork to be detected (0.001 = 0.1%%)")
 ap.add_argument("--merge-distance", type=float, default=40, help="RGB distance under which two colours count as one")
 ap.add_argument("--background", default="auto",
                 help="auto = real transparency, else the colour touching the image border; none = keep; or a #hex")
@@ -94,9 +96,13 @@ else:
     area = {}
     for m, n in zip(mean, cnt):
         area[tohex(m)] = area.get(tohex(m), 0) + n
-    reps = pick_palette(area, a.merge_distance, 0.001, a.max_colours)
-    # refine: each representative becomes the weighted mean of the bins that are closest to it
-    near = np.argmin([[sum((x - y) ** 2 for x, y in zip(m, [int(r[i:i + 2], 16) for i in (1, 3, 5)])) for r in reps] for m in mean], axis=1)
+    reps = pick_palette(area, a.merge_distance, a.min_share, a.max_colours)
+    # refine: each representative becomes the weighted mean of the bins that are closest to it (chunked so a big
+    # palette on a detailed image does not build a bins x reps matrix at once)
+    rep_rgb = np.array([[int(r[i:i + 2], 16) for i in (1, 3, 5)] for r in reps])
+    near = np.empty(len(mean), dtype=int)
+    for i in range(0, len(mean), 4096):
+        near[i:i + 4096] = np.argmin(((mean[i:i + 4096, None, :] - rep_rgb[None]) ** 2).sum(2), axis=1)
     palette = [tohex((mean[near == i] * cnt[near == i, None]).sum(0) / cnt[near == i].sum()) for i in range(len(reps))]
     share = {palette[i]: cnt[near == i].sum() / cnt.sum() for i in range(len(reps))}
     print("palette:", ", ".join(f"{c} ({100 * share[c]:.1f}%)" for c in palette))

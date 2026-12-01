@@ -82,9 +82,15 @@ def pick_palette(area, merge_distance=40, min_share=0.0005, max_colours=None):
     """Palette from {hex: area}: biggest first, skipping colours too small (< min_share of the total) or within
     merge_distance (RGB) of an already chosen one - those are shading variants / anti-aliasing and snap to it."""
     total = sum(area.values())
-    pal = []
+    pal, pal_rgb = [], []
+    d2 = merge_distance ** 2
     for h in sorted(area, key=area.get, reverse=True):
-        if area[h] / total >= min_share and all(dist2(h, p) > merge_distance ** 2 for p in pal):
+        if area[h] / total < min_share:
+            continue
+        rgb = hex2rgb(h)
+        # ints instead of dist2(h, ...) so a large max_colours stays cheap on detailed images
+        if all(sum((x - y) ** 2 for x, y in zip(rgb, p)) > d2 for p in pal_rgb):
             pal.append(h)
+            pal_rgb.append(rgb)
     pal = pal or [max(area, key=area.get)]
     return pal[:max_colours] if max_colours else pal
