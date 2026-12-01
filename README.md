@@ -1,5 +1,7 @@
 # Chromaplate
 
+<p align="center"><img src="web/logo.png" width="96" height="96" alt="Chromaplate logo"></p>
+
 Turn **flat, few-colour artwork** (logos, cartoons, stickers) into **multi-material 3D-print plates**: one
 watertight STL per colour, plus a thin base under only the printed elements, all in one shared coordinate
 system so the parts load into a slicer already aligned.
@@ -34,6 +36,41 @@ To trace on [anytosvg.com](https://anytosvg.com) (stacked layers) instead, save 
 `data/02_stacked_external.svg`, skip `trace.py`, run
 `uv run scripts/clean_svg.py data/02_stacked_external.svg out/quickstart/traced.svg`, then continue with `build.py`.
 
+## Web UI
+
+A small local web app wraps the same steps, with a preview after each one and every script option as a
+form field. It only calls the scripts in `scripts/` - the pipeline itself is unchanged.
+
+```bash
+uv run scripts/web.py                              # http://127.0.0.1:8000
+uv run scripts/web.py --host 0.0.0.0 --port 8000   # reachable from other machines, e.g. a NAS
+```
+
+Upload an image, then run **Trace**, **Build** and **Verify** in sequence:
+
+- **Trace** shows the cleaned SVG in the browser and the palette. Hover the input image for a magnified
+  loupe and click to add exact colours to the palette; picks within the merge distance of an earlier one
+  are merged into it, and the picked list is passed to `trace.py` as `--palette` (empty = auto-detect).
+  Max colours only applies to a detected palette; while colours are picked the field shows "not used".
+- **Build** lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D
+  picture, and offers an interactive view (drag to rotate, scroll to zoom).
+- **Verify** shows the `verify.png` raster comparison and the pass/fail checks.
+
+Each job gets its own folder under `out/web/<id>/` (gitignored) holding the input, `traced.svg` and `build/`.
+Steps run in the background; the page polls for progress and keeps the full log. `--token SECRET` requires
+`?token=SECRET` (or an `X-Token` header) on every API call; without it the server trusts the network it is
+bound to.
+
+### Docker
+
+```bash
+docker build -t chromaplate .
+docker run --rm -p 8000:8000 -v chromaplate_out:/app/out chromaplate
+```
+
+The image installs dependencies with `uv` and runs the same server on `0.0.0.0:8000`. Mount `/app/out` to
+keep jobs between containers.
+
 ## Workflow
 
 | # | Step | How |
@@ -62,6 +99,8 @@ uv run scripts/trace.py art.png out/art/traced.svg [--palette '#hex,#hex'] [--ke
    a test from 305 islands down to 132).
 4. Detects the palette from flat pixels with a histogram (or takes `--palette`), then runs
    [vtracer](https://github.com/visioncortex/vtracer) in **stacked** mode restricted to that palette.
+   Raising `--max-colours` alone does not add colours: candidates are first dropped below `--min-share`
+   and merged within `--merge-distance`, so lower those two for detailed artwork with many small colours.
 5. Resolves the stack into non-overlapping islands with `clean_svg.clean()`.
 
 There is deliberately no sharpening pass. In tests it never reduced gross errors and it amplified noise
@@ -72,6 +111,7 @@ were 13-35x higher, while going to 3000 px was not reliably better (much worse o
 | --- | --- | --- |
 | `--palette` | detected | colours to keep |
 | `--max-colours` | 12 | cap for the detected palette |
+| `--min-share` | 0.001 | a colour must cover this share of the artwork to be detected (0.001 = 0.1%) |
 | `--merge-distance` | 40 | RGB distance under which two colours count as one |
 | `--background` | auto | `auto`, `none`, or `#hex` |
 | `--upscale-to` | 1500 | px; `0` = off |
@@ -206,7 +246,10 @@ not be watertight, so expect to run the slicer's repair; `build.py` doesn't have
 data/     01_input_transparent.png  01_input_standin.jpg  02_stacked_external.svg  03_cleaned.svg
           (01_* = sample inputs for trace.py; 02 = anytosvg route; 04_cleaned.stl is git-ignored: supply your own for the external-STL route)
 scripts/  trace.py clean_svg.py build.py verify.py make_base.py split_stl.py common.py
+          web.py (Web UI server)   preview.py (angled render of a build)
+web/      index.html style.css app.js logo.png (served by web.py)
 out/      direct/ (sample build + verify.png)   quickstart/ (made by the quick start)   external/ (alternative path)
+          web/ (one folder per Web UI job)
 ```
 
 ## License

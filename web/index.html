@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chromaplate</title>
+<link rel="icon" type="image/png" href="/static/logo.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo" src="/static/logo.png" alt="" width="34" height="34">
+    <div>
+      <h1>Chromaplate</h1>
+      <p>flat artwork → multi-colour 3D-print plates</p>
+    </div>
+  </div>
+  <span id="status" class="badge idle">Ready</span>
+</header>
+
+<main>
+  <nav class="steps" id="steps">
+    <button type="button" class="step active" data-panel="upload"><b>1</b> Upload</button>
+    <button type="button" class="step" data-panel="trace" disabled><b>2</b> Trace</button>
+    <button type="button" class="step" data-panel="build" disabled><b>3</b> Build</button>
+    <button type="button" class="step" data-panel="verify" disabled><b>4</b> Verify</button>
+  </nav>
+
+  <section class="panel active" id="panel-upload">
+    <div class="drop" id="drop">
+      <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp" hidden>
+      <div class="drop-icon">+</div>
+      <p><strong>Drop an image</strong> or click to choose</p>
+      <p class="hint">Transparent PNG works best; JPEG with a plain background is fine too.</p>
+    </div>
+    <figure class="preview" id="input-preview" hidden>
+      <img id="input-img" alt="uploaded artwork">
+      <figcaption id="input-name"></figcaption>
+    </figure>
+  </section>
+
+  <section class="panel" id="panel-trace">
+    <div class="split">
+      <form class="card options" id="trace-form">
+        <h2>Trace options</h2>
+        <div class="picker-block" id="picker-block" hidden>
+          <p class="hint">Hover the image to zoom in, click to add the colour under the cursor.</p>
+          <div class="picker" id="picker">
+            <img id="picker-img" alt="uploaded artwork">
+            <div class="loupe" id="loupe" hidden>
+              <canvas id="loupe-canvas" width="132" height="132"></canvas>
+              <span id="loupe-hex"></span>
+            </div>
+          </div>
+          <div class="chips pick-chips" id="pick-chips"></div>
+          <button type="button" class="clear-picks" id="pick-clear" hidden>Clear all</button>
+          <p class="hint" id="pick-empty">No picked colours — the palette is detected automatically.</p>
+        </div>
+        <label class="wide">Palette
+          <input name="palette" placeholder="detected — or click colours in the image">
+        </label>
+        <div class="grid">
+          <label>Max colours <input name="max_colours" type="number" min="1" max="256" value="12"></label>
+          <label>Merge distance <input name="merge_distance" type="number" step="any" value="40"></label>
+          <label>Background <input name="background" value="auto" placeholder="auto | none | #rrggbb"></label>
+          <label>BG tolerance <input name="bg_tolerance" type="number" min="0" max="255" value="30"></label>
+          <label>Upscale to (px) <input name="upscale_to" type="number" min="0" value="1500"></label>
+          <label>Denoise (odd) <input name="denoise" type="number" min="0" max="31" value="3"></label>
+          <label>Flat tolerance <input name="flat_tolerance" type="number" min="0" max="255" value="16"></label>
+          <label>Speckle <input name="speckle" type="number" step="any" min="0" value="4"></label>
+          <label>Corner threshold <input name="corner" type="number" min="0" max="180" value="60"></label>
+        </div>
+        <label class="wide">Min colour share
+          <input name="min_share" type="number" step="any" min="0" max="1" value="0.001">
+          <span class="hint">0.001 = 0.1% of the artwork; lower it to keep small colours from detailed art</span>
+        </label>
+        <label class="check"><input type="checkbox" name="keep_raw"> keep raw vtracer SVG</label>
+        <button class="run" type="submit">Run trace</button>
+      </form>
+      <div class="card result">
+        <h2>Cleaned SVG</h2>
+        <div class="chips" id="palette-chips"></div>
+        <p class="meta" id="trace-meta"></p>
+        <div class="compare" id="trace-preview" hidden><img id="traced-img" alt="cleaned SVG preview"></div>
+        <a id="raw-link" class="link" hidden download>raw vtracer SVG</a>
+        <button type="button" class="next" id="trace-next" hidden>Continue to Build →</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-build">
+    <div class="split">
+      <form class="card options" id="build-form">
+        <h2>Build options</h2>
+        <label class="wide">Physical size
+          <span class="row">
+            <select name="size_mode">
+              <option value="height">Height (mm)</option>
+              <option value="width">Width (mm)</option>
+            </select>
+            <input name="size_value" type="number" step="any" min="1" value="200">
+          </span>
+        </label>
+        <div class="grid">
+          <label>Colour height <input name="colour_height" type="number" step="any" value="0.6"></label>
+          <label>Base thickness <input name="base_thickness" type="number" step="any" value="0.6"></label>
+          <label>Base colour <input name="base_colour" value="auto" placeholder="auto | none | #rrggbb"></label>
+          <label>Close (mm) <input name="close" type="number" step="any" value="0.01"></label>
+        </div>
+        <button class="run" type="submit">Build parts</button>
+      </form>
+      <div class="card result">
+        <h2>Parts</h2>
+        <p class="meta" id="build-meta"></p>
+        <div class="table-wrap" id="parts-wrap" hidden>
+          <table id="parts">
+            <thead><tr><th>Colour</th><th>Area mm²</th><th>Z range</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <a id="zip-link" class="link" hidden download>Download all (zip)</a>
+        <figure class="preview" id="preview-card" hidden>
+          <img id="preview-img" alt="angled 3D preview">
+        </figure>
+        <button type="button" class="next" id="build-next" hidden>Continue to Verify →</button>
+      </div>
+    </div>
+    <div class="card viewer-card" id="viewer-card" hidden>
+      <h2>Explore <span class="hint">drag to rotate · scroll to zoom</span></h2>
+      <canvas id="viewer"></canvas>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-verify">
+    <div class="split">
+      <div class="card options">
+        <h2>Verify</h2>
+        <p class="hint">Re-reads the STLs and checks closed shells, areas, overlaps, base footprint and the
+          top-down raster against the SVG.</p>
+        <button type="button" class="run" id="verify-run">Run verify</button>
+      </div>
+      <div class="card result">
+        <h2>Result</h2>
+        <div id="verify-banner" class="banner" hidden></div>
+        <ul id="checks" class="checks"></ul>
+        <figure class="preview" id="verify-card" hidden>
+          <img id="verify-img" alt="raster comparison">
+          <figcaption>Red = pixels that differ away from edges</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <details class="log" id="log-box">
+    <summary>Log <span id="log-state"></span></summary>
+    <pre id="log"></pre>
+  </details>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
