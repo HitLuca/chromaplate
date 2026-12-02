@@ -1,0 +1,27 @@
+---
+# Install once per clone with `uv run pre-commit install`; run everything with
+# `uv run pre-commit run --all-files` (CI runs exactly that).
+exclude: ^data/  # the sample SVGs are ground truth: hooks must not rewrite them
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+  # The same suite CI runs (~11 s); pytest does not take filenames.
+  - repo: local
+    hooks:
+      - id: pytest
+        name: pytest
+        entry: uv run pytest -q
+        language: system
+        pass_filenames: false
+        always_run: true

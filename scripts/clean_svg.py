@@ -86,7 +86,10 @@ def clean(src, dst, palette=None, merge_distance=40, min_share=0.0005, min_area=
             print(f"  {p}  {100 * sum(g.area for g in merged[p]) / total:5.1f}% of area  <- {', '.join(sorted(variants[p] - {p})) or 'no variants'}")
 
     W, H = root.get("width"), root.get("height")
-    VB = root.get("viewBox") or f"0 0 {float(re.match(r'[\d.]+', W).group())} {float(re.match(r'[\d.]+', H).group())}"
+    VB = root.get("viewBox")
+    if not VB:
+        w, h = (float(re.match(r"[\d.]+", v).group()) for v in (W, H))
+        VB = f"0 0 {w} {h}"
     ring = lambda r: "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in list(r.coords)[:-1]) + " Z"
     body = []
     for hexc, gs in merged.items():

@@ -13,6 +13,7 @@ Re-reads the STLs (does not trust build.py) and checks:
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import shapely
@@ -65,7 +66,6 @@ if base_bottom is not None:
           f"{base_bottom.area:.1f} mm2 vs printed elements {tot:.1f} ({100 * (base_bottom.area / tot - 1):+.3f}%)")
 
 # raster comparison in SVG pixel space (mesh mm -> svg units with the manifest's scale/centre)
-import xml.etree.ElementTree as ET
 vb = [float(v) for v in ET.parse(man["svg"]).getroot().get("viewBox").split()]
 W, H = int(vb[2]), int(vb[3])
 

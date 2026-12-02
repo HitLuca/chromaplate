@@ -3,7 +3,6 @@ import functools
 import re
 import xml.etree.ElementTree as ET
 
-import trimesh
 from shapely import affinity
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
