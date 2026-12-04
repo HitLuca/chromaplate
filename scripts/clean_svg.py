@@ -22,6 +22,9 @@ from svgpathtools import parse_path
 from common import SVG_NS, dist2, hex2rgb, pick_palette
 
 
+SIMPLIFY = 0.05  # SVG units; under 0.01 mm on a 200 mm print of a 1500 px trace
+
+
 def _flatten(d):
     res = []
     for sp in parse_path(d).continuous_subpaths():
@@ -32,6 +35,28 @@ def _flatten(d):
         if len(pts) >= 3:
             res.append(pts)
     return res
+
+
+def path_d(p):
+    return " ".join("M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in list(r.coords)[:-1]) + " Z"
+                    for r in [p.exterior, *p.interiors])
+
+
+def write_svg(dst, geoms, root, min_area=0.01):
+    """One <path> per island of {fill: geometry}, on the canvas of the source SVG root. Returns the island count."""
+    W, H = root.get("width"), root.get("height")
+    VB = root.get("viewBox")
+    if not VB:
+        w, h = (float(re.match(r"[\d.]+", v).group()) for v in (W, H))
+        VB = f"0 0 {w} {h}"
+    body = [f'<path fill="{fill}" fill-rule="evenodd" d="{path_d(p)}"/>'
+            for fill, g in geoms.items() for p in getattr(g, "geoms", [g])
+            if p.geom_type == "Polygon" and p.area >= min_area]
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    size = f' width="{W}" height="{H}"' if W and H else ""
+    with open(dst, "w") as f:
+        f.write(f'<svg xmlns="http://www.w3.org/2000/svg"{size} viewBox="{VB}">\n' + "\n".join(body) + "\n</svg>\n")
+    return len(body)
 
 
 def read_layers(root, fill_of=lambda p: p.get("fill", "#000000").lower()):
@@ -57,7 +82,9 @@ def clean(src, dst, palette=None, merge_distance=40, min_share=0.0005, min_area=
         m = re.match(r"url\(#(.+)\)", p.get("fill"))
         return (grad[m.group(1)] if m else p.get("fill")).lower()
 
-    layers = read_layers(root, fill_of)  # paint order
+    # Flattening oversamples short curves, and every later step pays per vertex. Simplify before the subtraction below:
+    # done per colour afterwards, neighbours stop sharing borders and overlap.
+    layers = [(h, make_valid(g.simplify(SIMPLIFY))) for h, g in read_layers(root, fill_of)]  # paint order
 
     # visible part of each layer = shape minus the layers painted after it. Only layers that actually touch it can
     # matter, so subtract just those: a running union of everything above is quadratic and stalls on noisy input.
@@ -85,23 +112,9 @@ def clean(src, dst, palette=None, merge_distance=40, min_share=0.0005, min_area=
         for p in palette:
             print(f"  {p}  {100 * sum(g.area for g in merged[p]) / total:5.1f}% of area  <- {', '.join(sorted(variants[p] - {p})) or 'no variants'}")
 
-    W, H = root.get("width"), root.get("height")
-    VB = root.get("viewBox")
-    if not VB:
-        w, h = (float(re.match(r"[\d.]+", v).group()) for v in (W, H))
-        VB = f"0 0 {w} {h}"
-    ring = lambda r: "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in list(r.coords)[:-1]) + " Z"
-    body = []
-    for hexc, gs in merged.items():
-        g = unary_union(gs).buffer(0)
-        for p in ([g] if g.geom_type == "Polygon" else g.geoms):
-            if p.geom_type == "Polygon" and p.area >= min_area:
-                body.append(f'<path fill="{hexc}" fill-rule="evenodd" d="{" ".join(ring(r) for r in [p.exterior, *p.interiors])}"/>')
-    Path(dst).parent.mkdir(parents=True, exist_ok=True)
-    with open(dst, "w") as f:
-        f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="{VB}">\n' + "\n".join(body) + "\n</svg>\n")
+    islands = write_svg(dst, {c: unary_union(gs).buffer(0) for c, gs in merged.items()}, root, min_area)
     if verbose:
-        print(f"{len(body)} islands in {len(merged)} colours -> {dst}")
+        print(f"{islands} islands in {len(merged)} colours -> {dst}")
     return palette
 
 

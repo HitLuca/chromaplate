@@ -13,7 +13,8 @@ const withToken = (url) => {
 
 let job = null;
 let pollTimer = null;
-let versions = { trace: 0, build: 0, verify: 0 };
+let versions = { trace: 0, check: 0, build: 0, verify: 0 };
+let piecesStale = false;
 let renderedBuild = -1;
 let toastTimer = null;
 let viewerData = null;
@@ -60,11 +61,12 @@ async function upload(file) {
       { method: "POST", body: file });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.statusText);
+    clearInterval(pollTimer);
     job = j;
     $("#input-img").src = withToken(j.artifacts.input);
     $("#input-name").textContent = file.name;
     $("#input-preview").hidden = false;
-    versions = { trace: 0, build: 0, verify: 0 };
+    versions = { trace: 0, check: 0, build: 0, verify: 0 };
     renderedBuild = -1;
     viewerData = null;
     resetResults();
@@ -228,7 +230,7 @@ $('#trace-form [name="merge_distance"]').addEventListener("input", () => {
 function formValues(form) {
   const o = {};
   for (const el of form.elements) {
-    if (!el.name || el.disabled) continue;
+    if (!el.name || el.matches(":disabled")) continue;
     if (el.type === "checkbox") o[el.name] = el.checked;
     else if (el.value !== "") o[el.name] = el.value;
   }
@@ -256,18 +258,21 @@ async function run(step, body) {
 
 function poll() {
   clearInterval(pollTimer);
+  let running = true;
   pollTimer = setInterval(async () => {
     const id = job.id;
     try {
       const r = await fetch(withToken(`/api/jobs/${id}`));
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
-      const prev = job;
       job = j;
       render();
-      if (prev.state === "running" && j.state !== "running") {
+      if (j.state !== "running" && !j.previewing) {
         clearInterval(pollTimer);
         pollTimer = null;
+      }
+      if (running && j.state !== "running") {
+        running = false;
         setRunning(false);
         if (j.state === "done") {
           setStatus("done", j.step[0].toUpperCase() + j.step.slice(1) + " complete");
@@ -295,7 +300,29 @@ $("#build-form").addEventListener("submit", (e) => {
   if (v.size_value) body[v.size_mode || "height"] = v.size_value;
   delete v.size_mode;
   delete v.size_value;
+  if (v.merge) body.merge_small = v.min_piece;
+  delete v.mode;
+  delete v.merge;
+  delete v.min_piece;
   run("build", Object.assign(v, body));
+});
+$("#check-run").addEventListener("click", () => {
+  const v = formValues($("#build-form"));
+  piecesStale = false;
+  run("check", { [v.size_mode]: v.size_value, base_colour: v.base_colour,
+    base_thickness: v.base_thickness, min_piece: v.min_piece });
+});
+$('#build-form [name="mode"]').addEventListener("change", (e) => {
+  const single = e.target.value === "single";
+  $("#single-opts").hidden = $("#single-opts").disabled = !single;
+  render();
+});
+// a check result only describes the values it was run with
+$("#build-form").addEventListener("input", (e) => {
+  if (["size_mode", "size_value", "base_colour", "base_thickness", "min_piece"].includes(e.target.name)) {
+    piecesStale = true;
+    render();
+  }
 });
 $("#verify-run").addEventListener("click", () => run("verify", {}));
 $("#trace-next").addEventListener("click", () => showPanel("build"));
@@ -313,6 +340,7 @@ function resetResults() {
   $("#zip-link").hidden = true;
   $("#preview-card").hidden = true;
   $("#viewer-card").hidden = true;
+  $("#pieces").hidden = true;
   $("#verify-banner").hidden = true;
   $("#checks").replaceChildren();
   $("#verify-card").hidden = true;
@@ -359,8 +387,24 @@ function render() {
     $("#raw-link").hidden = false;
   }
 
+  const pieces = !$("#single-opts").hidden && !piecesStale && job.pieces;
+  $("#pieces").hidden = !pieces;
+  if (pieces) {
+    $("#pieces-meta").textContent = `${pieces.flagged} of ${pieces.total} pieces to glue are too small. ` +
+      "Change the smallest size and check again, or tick merge before building.";
+    for (const k of ["flagged", "simplified"]) {
+      const src = withToken(art[k]) + "?v=" + versions.check;
+      if ($(`#${k}-img`).getAttribute("src") !== src) $(`#${k}-img`).src = $(`#${k}-link`).href = src;
+    }
+  }
+
   if (job.manifest) {
     renderBuild(art);
+    if (art.preview) {
+      const src = withToken(art.preview) + "?v=" + versions.build;
+      if ($("#preview-img").getAttribute("src") !== src) $("#preview-img").src = src;
+    }
+    $("#preview-card").hidden = !art.preview;
   } else if (renderedBuild !== -1) {
     renderedBuild = -1;
     viewerData = null;
@@ -436,11 +480,6 @@ function renderBuild(art) {
   if (art.zip) {
     $("#zip-link").href = withToken(art.zip);
     $("#zip-link").hidden = false;
-  }
-  if (art.preview) {
-    const src = withToken(art.preview) + "?v=" + versions.build;
-    if ($("#preview-img").getAttribute("src") !== src) $("#preview-img").src = src;
-    $("#preview-card").hidden = false;
   }
   loadViewer(versions.build).catch(() => {});
 }

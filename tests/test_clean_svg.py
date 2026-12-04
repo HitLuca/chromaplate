@@ -67,3 +67,12 @@ def test_clean_clips_to_the_given_geometry(tmp_path):
     geoms = load_colours(dst)
     assert set(geoms) == {"#ff0000"}                   # blue only touches the clip along an edge
     assert geoms["#ff0000"].area == pytest.approx(50)
+
+
+def test_clean_drops_redundant_outline_points(tmp_path):
+    dense = "M 0 0 " + " ".join(f"L {i / 10} 0" for i in range(1, 101)) + " L 10 10 L 0 10 Z"
+    dst = tmp_path / "cleaned.svg"
+    clean(write_stacked(tmp_path / "dense.svg", ("#ff0000", dense)), dst, verbose=False)
+
+    assert dst.read_text().count(" L ") == 3
+    assert load_colours(dst)["#ff0000"].area == pytest.approx(100)
