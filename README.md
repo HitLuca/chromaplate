@@ -44,7 +44,7 @@ uv run scripts/web.py --host 0.0.0.0 --port 8000   # reachable from other machin
 Upload an image, then run **Trace → Build → Verify**:
 
 - **Trace** shows the cleaned SVG and the palette; hover the input for a magnified loupe and click to pick exact colours (empty palette = auto-detect).
-- **Build** lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D picture, and offers an interactive view (drag to rotate, scroll to zoom).
+- **Build** lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D picture, and offers an interactive view (drag to rotate, scroll to zoom; needs a browser with WebGL).
 - **Verify** shows the `verify.png` raster comparison and the pass/fail checks.
 
 ![The Trace step: detected palette, cleaned SVG preview and every script option](docs/web_trace.png)
