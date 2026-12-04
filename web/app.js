@@ -17,10 +17,10 @@ let versions = { trace: 0, build: 0, verify: 0 };
 let renderedBuild = -1;
 let toastTimer = null;
 let viewerData = null;
+let viewerGl = null;
 let viewerCam = { yaw: 0.611, pitch: 0.908, zoom: 1 };
 let drag = null;
 let raf = null;
-let rafFull = false;
 
 // ------------------------------------------------------------------ chrome
 function showPanel(name) {
@@ -467,40 +467,35 @@ async function loadViewer(version) {
   const man = job.manifest;
   if (!man) return;
   const id = job.id;
-  const posChunks = [], colChunks = [], palette = [];
+  const posChunks = [], colChunks = [];
   let total = 0;
   for (const p of man.parts) {
     const r = await fetch(withToken(`/api/jobs/${id}/files/build/${encodeURIComponent(p.file)}`));
     if (!r.ok) return viewerFallback();
     const t = parseBinarySTL(await r.arrayBuffer());
     if (!t) return viewerFallback();
-    const [cr, cg, cb] = hexRgb(p.hex);
-    const base = palette.length;
-    for (let l = 0; l <= 12; l++) {
-      const sh = 0.55 + 0.45 * (l / 12);
-      palette.push(`rgb(${Math.round(cr * sh)},${Math.round(cg * sh)},${Math.round(cb * sh)})`);
-    }
-    const idx = new Uint16Array(t.length / 9);
-    for (let i = 0; i < idx.length; i++) {
-      const k = i * 9;
+    const rgb = hexRgb(p.hex);
+    const col = new Uint8Array(t.length);
+    for (let k = 0; k < t.length; k += 9) {
       const ux = t[k + 3] - t[k], uy = t[k + 4] - t[k + 1], uz = t[k + 5] - t[k + 2];
       const vx = t[k + 6] - t[k], vy = t[k + 7] - t[k + 1], vz = t[k + 8] - t[k + 2];
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       const ln = Math.hypot(nx, ny, nz) || 1;
-      const sh = Math.max(0, (nx * 0.35 - ny * 0.45 + nz * 0.82) / ln);
-      idx[i] = base + Math.round(sh * 12);
+      const sh = 0.55 + 0.45 * Math.max(0, (nx * 0.35 - ny * 0.45 + nz * 0.82) / ln);
+      for (let j = 0; j < 9; j++) col[k + j] = Math.round(rgb[j % 3] * sh);
     }
     posChunks.push(t);
-    colChunks.push(idx);
-    total += idx.length;
+    colChunks.push(col);
+    total += t.length;
     if (job.id !== id || versions.build !== version) return; // a newer build replaced this one
   }
-  const pos = new Float32Array(total * 9);
-  const col = new Uint16Array(total);
-  let o = 0, c = 0;
+  const pos = new Float32Array(total);
+  const col = new Uint8Array(total);
+  let o = 0;
   for (let i = 0; i < posChunks.length; i++) {
-    pos.set(posChunks[i], o); o += posChunks[i].length;
-    col.set(colChunks[i], c); c += colChunks[i].length;
+    pos.set(posChunks[i], o);
+    col.set(colChunks[i], o);
+    o += posChunks[i].length;
   }
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < pos.length; i += 3) {
@@ -515,9 +510,12 @@ async function loadViewer(version) {
     pos[i + 2] -= (lo[2] + hi[2]) / 2;
   }
   const radius = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 || 1;
-  viewerData = { pos, col, palette, count: total, radius, depth: new Float32Array(total) };
+  if (!initViewerGl()) return viewerFallback();
+  uploadAttribute("pos", pos, viewerGl.gl.FLOAT, false);
+  uploadAttribute("col", col, viewerGl.gl.UNSIGNED_BYTE, true);
+  viewerData = { count: total / 3, radius };
   $("#viewer-card").hidden = false;
-  drawViewer(true);
+  drawViewer();
 }
 
 function viewerFallback() {
@@ -525,7 +523,53 @@ function viewerFallback() {
   $("#viewer-card").hidden = true;
 }
 
-function drawViewer(full) {
+// WebGL for its depth buffer: sorting whole triangles lets big ones paint over nearer parts
+function initViewerGl() {
+  if (viewerGl) return true;
+  const gl = $("#viewer").getContext("webgl");
+  if (!gl) return false;
+  const program = gl.createProgram();
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, `
+      attribute vec3 pos, col;
+      uniform vec4 rot;
+      uniform vec3 scale;
+      varying vec3 shade;
+      void main() {
+        float rx = rot.x * pos.x - rot.y * pos.y;
+        float ry = rot.y * pos.x + rot.x * pos.y;
+        gl_Position = vec4(rx * scale.x, (rot.z * ry + rot.w * pos.z) * scale.y,
+                           (rot.w * ry - rot.z * pos.z) * scale.z, 1.0);
+        shade = col;
+      }`],
+    [gl.FRAGMENT_SHADER, `
+      precision mediump float;
+      varying vec3 shade;
+      void main() { gl_FragColor = vec4(shade, 1.0); }`],
+  ]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+  gl.useProgram(program);
+  gl.enable(gl.DEPTH_TEST);
+  viewerGl = { gl, program, buffers: { pos: gl.createBuffer(), col: gl.createBuffer() } };
+  return true;
+}
+
+function uploadAttribute(name, data, type, normalise) {
+  const { gl, program, buffers } = viewerGl;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffers[name]);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(program, name);
+  gl.enableVertexAttribArray(at);
+  gl.vertexAttribPointer(at, 3, type, normalise, 0, 0);
+}
+
+function drawViewer() {
   if (!viewerData) return;
   const canvas = $("#viewer");
   const W = Math.max(320, canvas.clientWidth || 640);
@@ -535,63 +579,22 @@ function drawViewer(full) {
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
   }
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-
-  const { pos, col, palette, count, radius, depth } = viewerData;
+  const { gl, program } = viewerGl;
+  const { count, radius } = viewerData;
   const { yaw, pitch, zoom } = viewerCam;
-  const ca = Math.cos(yaw), sa = Math.sin(yaw), ce = Math.cos(pitch), se = Math.sin(pitch);
   const scale = Math.min(W, H) * 0.44 * zoom / radius;
-  const cx = W / 2, cy = H / 2;
-  const step = full ? 1 : Math.max(1, Math.floor(count / 15000));
-  const idx = [];
-  for (let i = 0; i < count; i += step) {
-    const k = i * 9;
-    const d = [0, 0, 0], sx = [0, 0, 0], sy = [0, 0, 0];
-    for (let v = 0; v < 3; v++) {
-      const x = pos[k + v * 3], y = pos[k + v * 3 + 1], z = pos[k + v * 3 + 2];
-      const rx = ca * x - sa * y;
-      const ry = sa * x + ca * y;
-      sx[v] = rx;
-      sy[v] = ce * ry + se * z;
-      d[v] = ce * z - se * ry;  // larger = nearer the camera
-    }
-    if ((sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]) <= 0) continue;  // back face
-    depth[i] = Math.min(d[0], d[1], d[2]);
-    idx.push(i);
-  }
-  idx.sort((a, b) => depth[a] - depth[b]);  // farthest first; centroid order lets big faces paint over the parts
-  for (const i of idx) {
-    const k = i * 9;
-    let x, y, X0, Y0, X1, Y1, X2, Y2;
-    x = pos[k]; y = pos[k + 1];
-    X0 = cx + (ca * x - sa * y) * scale;
-    Y0 = cy - (ce * (sa * x + ca * y) + se * pos[k + 2]) * scale;
-    x = pos[k + 3]; y = pos[k + 4];
-    X1 = cx + (ca * x - sa * y) * scale;
-    Y1 = cy - (ce * (sa * x + ca * y) + se * pos[k + 5]) * scale;
-    x = pos[k + 6]; y = pos[k + 7];
-    X2 = cx + (ca * x - sa * y) * scale;
-    Y2 = cy - (ce * (sa * x + ca * y) + se * pos[k + 8]) * scale;
-    ctx.fillStyle = palette[col[i]];
-    ctx.beginPath();
-    ctx.moveTo(X0, Y0);
-    ctx.lineTo(X1, Y1);
-    ctx.lineTo(X2, Y2);
-    ctx.closePath();
-    ctx.fill();
-  }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniform4f(gl.getUniformLocation(program, "rot"), Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch));
+  gl.uniform3f(gl.getUniformLocation(program, "scale"), 2 * scale / W, 2 * scale / H, 0.5 / radius);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, count);
 }
 
-function scheduleDraw(full) {
-  rafFull = rafFull || full;
+function scheduleDraw() {
   if (raf) return;
   raf = requestAnimationFrame(() => {
     raf = null;
-    const f = rafFull;
-    rafFull = false;
-    drawViewer(f);
+    drawViewer();
   });
 }
 
@@ -605,14 +608,14 @@ canvas.addEventListener("pointermove", (e) => {
   viewerCam.yaw += (e.clientX - drag.x) * 0.01;
   viewerCam.pitch = Math.max(-1.2, Math.min(1.2, viewerCam.pitch + (e.clientY - drag.y) * 0.01));
   drag = { x: e.clientX, y: e.clientY };
-  scheduleDraw(false);
+  scheduleDraw();
 });
-canvas.addEventListener("pointerup", () => { drag = null; scheduleDraw(true); });
-canvas.addEventListener("pointercancel", () => { drag = null; scheduleDraw(true); });
+canvas.addEventListener("pointerup", () => { drag = null; });
+canvas.addEventListener("pointercancel", () => { drag = null; });
 canvas.addEventListener("wheel", (e) => {
   if (!viewerData) return;
   e.preventDefault();
   viewerCam.zoom = Math.max(0.3, Math.min(3, viewerCam.zoom * (e.deltaY > 0 ? 0.93 : 1.07)));
-  scheduleDraw(true);
+  scheduleDraw();
 }, { passive: false });
-window.addEventListener("resize", () => { if (viewerData) scheduleDraw(true); });
+window.addEventListener("resize", () => { if (viewerData) scheduleDraw(); });

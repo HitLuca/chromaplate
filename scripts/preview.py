@@ -8,9 +8,41 @@ import os
 
 import numpy as np
 import trimesh
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from common import hex2rgb
+
+
+def zbuffer(X, Y, depth, rgb, W, H, chunk=2_000_000):
+    """Rasterise front faces with a per-pixel depth test (sorting whole triangles lets big ones cover nearer parts)."""
+    dx1, dy1 = X[:, 1] - X[:, 0], Y[:, 1] - Y[:, 0]
+    dx2, dy2 = X[:, 2] - X[:, 0], Y[:, 2] - Y[:, 0]
+    area2 = dx1 * dy2 - dx2 * dy1
+    # pixel i has its centre at i + 0.5
+    x0 = np.clip(np.ceil(X.min(1) - 0.5), 0, W).astype(int)
+    y0 = np.clip(np.ceil(Y.min(1) - 0.5), 0, H).astype(int)
+    w = np.clip(np.floor(X.max(1) - 0.5) + 1, 0, W).astype(int) - x0
+    h = np.clip(np.floor(Y.max(1) - 0.5) + 1, 0, H).astype(int) - y0
+    keep = np.nonzero((area2 < 0) & (w > 0) & (h > 0))[0]
+    count = w[keep] * h[keep]
+    zb = np.full(W * H, -np.inf)
+    img = np.full((W * H, 3), 255, np.uint8)
+    for group in np.split(keep, np.nonzero(np.diff(np.cumsum(count) // chunk))[0] + 1):
+        n = w[group] * h[group]
+        t = np.repeat(group, n)  # one entry per candidate pixel of each triangle's bounding box
+        k = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+        px, py = x0[t] + k % w[t], y0[t] + k // w[t]
+        qx, qy = px + 0.5 - X[t, 0], py + 0.5 - Y[t, 0]
+        b1 = (qx * dy2[t] - dx2[t] * qy) / area2[t]
+        b2 = (dx1[t] * qy - qx * dy1[t]) / area2[t]
+        inside = (b1 >= -1e-9) & (b2 >= -1e-9) & (b1 + b2 <= 1 + 1e-9)
+        t, b1, b2, pix = t[inside], b1[inside], b2[inside], (py * W + px)[inside]
+        z = depth[t, 0] * (1 - b1 - b2) + depth[t, 1] * b1 + depth[t, 2] * b2
+        before = zb[pix]
+        np.maximum.at(zb, pix, z)
+        win = (z > before) & (z == zb[pix])
+        img[pix[win]] = rgb[t[win]]
+    return img.reshape(H, W, 3)
 
 
 def render(build_dir, out=None, size=(1200, 900), azimuth=35, elevation=52):
@@ -44,22 +76,15 @@ def render(build_dir, out=None, size=(1200, 900), azimuth=35, elevation=52):
     sy = ce * y + se * z
     depth = ce * z - se * y  # larger = nearer the camera
 
-    W, H = size
-    pad = 40
+    ss = 2  # supersampling for anti-aliased edges
+    W, H = size[0] * ss, size[1] * ss
+    pad = 40 * ss
     s = min((W - 2 * pad) / max(sx.max() - sx.min(), 1e-9),
             (H - 2 * pad) / max(sy.max() - sy.min(), 1e-9))
     X = (sx - (sx.min() + sx.max()) / 2) * s + W / 2
     Y = H / 2 - (sy - (sy.min() + sy.max()) / 2) * s
-    # front faces only, far -> near by the farthest vertex: centroid order lets the big base triangles paint
-    # over the parts sitting on them
-    area2 = (X[:, 1] - X[:, 0]) * (Y[:, 2] - Y[:, 0]) - (X[:, 2] - X[:, 0]) * (Y[:, 1] - Y[:, 0])
-    front = np.nonzero(area2 < 0)[0]
-    order = front[np.argsort(depth[front].min(1))]
-    img = Image.new("RGB", size, "white")
-    draw = ImageDraw.Draw(img)
-    rgb = np.clip(cols * shade[:, None], 0, 255).astype(int)
-    for i in order:
-        draw.polygon(list(zip(X[i], Y[i])), fill=tuple(rgb[i]))
+    rgb = np.clip(cols * shade[:, None], 0, 255).astype(np.uint8)
+    img = Image.fromarray(zbuffer(X, Y, depth, rgb, W, H)).resize(size, Image.LANCZOS)
     img.save(out)
     print(f"{out} ({len(tris)} triangles)")
     return out
