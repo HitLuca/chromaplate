@@ -4,7 +4,7 @@
 
 **Turn flat, few-colour artwork into multi-material 3D-print plates** — one watertight STL per colour, a thin base under only the printed elements, all in one shared coordinate system so the parts load into a slicer already aligned.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/HitLuca/chromaplate/ci.yml?label=CI&style=flat-square)](https://github.com/HitLuca/chromaplate/actions/workflows/ci.yml) [![docker](https://img.shields.io/badge/docker-ready-2496ED?style=flat-square)](#docker) ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![last commit](https://img.shields.io/github/last-commit/HitLuca/chromaplate?style=flat-square) [![license](https://img.shields.io/github/license/HitLuca/chromaplate.svg?style=flat-square)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/HitLuca/chromaplate/ci.yml?label=CI&style=flat-square)](https://github.com/HitLuca/chromaplate/actions/workflows/ci.yml) [![docker](https://img.shields.io/badge/docker-ready-2496ED?style=flat-square)](https://hub.docker.com/repository/docker/hitluca94/chromaplate) ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![last commit](https://img.shields.io/github/last-commit/HitLuca/chromaplate?style=flat-square) [![license](https://img.shields.io/github/license/HitLuca/chromaplate.svg?style=flat-square)](LICENSE)
 
 </div>
 
@@ -64,7 +64,15 @@ docker build -t chromaplate .
 docker run --rm -p 8000:8000 -v chromaplate_out:/app/out chromaplate
 ```
 
+Or pull the pre-built image from Docker Hub:
+
+```bash
+docker run --rm -p 8000:8000 -v chromaplate_out:/app/out hitluca94/chromaplate
+```
+
 The image installs dependencies with `uv` and runs the same server on `0.0.0.0:8000`. Mount `/app/out` to keep jobs between containers. Version tags (`vX.Y.Z`) publish the image to Docker Hub for amd64 and arm64 via `.github/workflows/dockerhub.yml`.
+
+Pre-built images: [`hitluca94/chromaplate`](https://hub.docker.com/repository/docker/hitluca94/chromaplate)
 
 ## How it works
 
