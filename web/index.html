@@ -106,6 +106,8 @@
           <label>Colour height <input name="colour_height" type="number" step="any" value="0.6"></label>
           <label>Base thickness <input name="base_thickness" type="number" step="any" value="0.6"></label>
           <label>Base colour <input name="base_colour" value="auto" placeholder="auto | none | #rrggbb"></label>
+          <label title="Total clearance where pieces touch, split between them; bare edges and the base stay put">Edge offset (mm)
+            <input name="offset" type="number" step="any" min="0" value="0"></label>
           <label>Close (mm) <input name="close" type="number" step="any" value="0.01"></label>
         </div>
         <button class="run" type="submit">Build parts</button>

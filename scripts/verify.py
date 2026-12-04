@@ -26,8 +26,19 @@ out = sys.argv[1]
 man = json.load(open(os.path.join(out, "manifest.json")))
 man["svg"] = os.path.normpath(os.path.join(out, man["svg"]))  # relative to the manifest (an absolute path passes through)
 s, (cx, cy) = man["mm_per_unit"], man["svg_centre"]
-svg_area = {k: g.area * s * s for k, g in load_colours(man["svg"]).items()}
 t, h = man["base_thickness"], man["colour_height"]
+ofs = man.get("offset", 0)
+full = load_colours(man["svg"])
+keep = man.get("base_colour") if t > 0 else None  # build leaves the base and its colour full size
+if ofs:
+    # match build: each part gives up half the clearance only where it touches another colour
+    d = ofs / (2 * s)
+    svg = {k: (g if k == keep else
+               g.difference(shapely.union_all([w for j, w in full.items() if j != k]).buffer(d)))
+           for k, g in full.items()}
+else:
+    svg = full
+svg_area = {k: g.area * s * s for k, g in svg.items()}
 top = t + h
 fails = []
 
@@ -61,9 +72,9 @@ keys = list(foot)
 worst = max((foot[a].intersection(foot[b]).area for i, a in enumerate(keys) for b in keys[i + 1:]), default=0)
 check(worst < 0.5, "colours overlap", f"worst pair {worst:.4f} mm2")
 if base_bottom is not None:
-    tot = sum(g.area for g in foot.values())
+    tot = shapely.union_all(list(full.values())).area * s * s  # base is full size; colour caps may be inset
     check(abs(base_bottom.area - tot) / tot < 0.001, "base footprint",
-          f"{base_bottom.area:.1f} mm2 vs printed elements {tot:.1f} ({100 * (base_bottom.area / tot - 1):+.3f}%)")
+          f"{base_bottom.area:.1f} mm2 vs artwork {tot:.1f} ({100 * (base_bottom.area / tot - 1):+.3f}%)")
 
 # raster comparison in SVG pixel space (mesh mm -> svg units with the manifest's scale/centre)
 vb = [float(v) for v in ET.parse(man["svg"]).getroot().get("viewBox").split()]
@@ -86,7 +97,7 @@ def raster(shapes, to_px):
     return np.asarray(img).astype(int)
 
 
-truth = raster(load_colours(man["svg"]), lambda x, y: (x - vb[0], y - vb[1]))
+truth = raster(svg, lambda x, y: (x - vb[0], y - vb[1]))
 img = raster(foot, lambda x, y: (x / s + cx - vb[0], cy - y / s - vb[1]))
 bad = (np.abs(img - truth).sum(2) > 60)
 # edge pixels differ only by anti-aliasing: ignore a 1px ring around colour boundaries in the truth image

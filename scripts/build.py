@@ -27,9 +27,14 @@ ap.add_argument("--base-thickness", type=float, default=0.6, help="mm, 0 = no ba
 ap.add_argument("--base-colour", default="auto", help="'auto' = darkest colour, '#hex', or 'none'")
 ap.add_argument("--close", type=float, default=0.01,
                 help="mm; grow-then-shrink that heals corner-to-corner touches (else meshes are non-manifold)")
+ap.add_argument("--offset", type=float, default=0,
+                help="mm; total clearance where two parts touch, split between them. Bare outer edges stay put; "
+                     "the base and its colour stay full size (with no base, every colour shrinks at shared edges)")
 a = ap.parse_args()
 os.makedirs(a.outdir, exist_ok=True)
 t, h = a.base_thickness, a.colour_height
+if a.offset < 0:
+    sys.exit("--offset must be >= 0 (it only shrinks parts for gluing)")
 if a.base_colour == "none":
     t = 0
 
@@ -38,7 +43,6 @@ GRID = 1e-4  # mm. STL stores float32: vertices closer than ~1e-5 mm collapse on
 snap = lambda g: shapely.set_precision(g, GRID)
 geoms = {k: snap(v.buffer(a.close).buffer(-a.close)) for k, v in geoms.items()}
 geoms = {k: v for k, v in geoms.items() if not v.is_empty}
-foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
 
 if a.base_colour == "auto":
     base_c = min(geoms, key=luminance)
@@ -48,6 +52,24 @@ else:
     base_c = a.base_colour.lower()
     if base_c not in geoms:
         sys.exit(f"--base-colour {base_c} is not in the artwork; colours are: {', '.join(geoms)}")
+
+foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
+if a.offset:
+    # --offset is the total clearance between two parts, so each gives up half of it where they touch.
+    # Bare outer edges stay put; the base plate and its colour stay full size.
+    d = a.offset / 2
+    keep = base_c if t > 0 else None
+    moved = {k: v.difference(unary_union([w for j, w in geoms.items() if j != k]).buffer(d))
+             for k, v in geoms.items() if k != keep}
+    gone = [k for k, v in moved.items() if v.is_empty]
+    if gone:
+        print(f"warning: --offset {a.offset} mm removed every island of {', '.join(gone)}", file=sys.stderr)
+    geoms = {k: v for k, v in geoms.items() if k == keep}
+    geoms.update({k: snap(v) for k, v in moved.items() if not v.is_empty})
+    if not geoms:
+        sys.exit(f"--offset {a.offset} mm removed every colour")
+    if keep is None:
+        foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
 
 
 def prisms(geom, z0, z1):
@@ -80,6 +102,7 @@ for k, geom in geoms.items():
 x0, y0, x1, y1 = foot.bounds
 # svg path is stored relative to the manifest so the project folder can be moved
 json.dump({"svg": os.path.relpath(a.svg, a.outdir), "mm_per_unit": s, "svg_centre": centre, "size_mm": [round(x1 - x0, 2), round(y1 - y0, 2)],
-           "colour_height": h, "base_thickness": t, "base_colour": base_c, "footprint_mm2": round(foot.area, 2), "parts": parts},
+           "colour_height": h, "base_thickness": t, "offset": a.offset, "base_colour": base_c,
+           "footprint_mm2": round(foot.area, 2), "parts": parts},
           open(os.path.join(a.outdir, "manifest.json"), "w"), indent=1)
 print(f"{x1 - x0:.1f} x {y1 - y0:.1f} mm, base {t} mm ({'merged into ' + names[base_c] if base_c and t else 'none'}) -> {a.outdir}/")

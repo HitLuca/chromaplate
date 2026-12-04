@@ -163,6 +163,7 @@ def build_argv(job, opts):
         argv += ["--height", str(height)]
     for key, flag, lo, hi in (("colour_height", "--colour-height", 0.01, 100),
                               ("base_thickness", "--base-thickness", 0, 100),
+                              ("offset", "--offset", 0, 10),
                               ("close", "--close", 0, 10)):
         v = number(opts, key, lo, hi)
         if v is not None:

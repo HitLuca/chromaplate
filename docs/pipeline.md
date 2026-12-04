@@ -88,6 +88,7 @@ Each colour's islands are extruded from the SVG geometry, so every part is a cle
 | `--colour-height` | 0.6 | mm, thickness of the coloured layer |
 | `--base-thickness` | 0.6 | mm; `0` = no base |
 | `--base-colour` | `auto` | `auto` = darkest colour, or `#hex`, or `none` |
+| `--offset` | 0 | mm; total clearance where two parts touch, split between them. Bare outer edges stay put. With a base, the base plate and its colour stay full size and only the other colours give way; without a base every colour gives way at shared edges. A colour thinner than the offset disappears. |
 | `--close` | 0.01 | mm; heals corner-to-corner touches (see notes) |
 
 Layout in Z: base 0 .. `base-thickness`, colours on top up to `base + colour-height`. The base footprint is the union of every island, so gaps in the artwork stay open — only printed elements get a base. Parts are named after the nearest colour name (`black`, `light_green`, `peach` ...) and are centred on the origin, so they line up when loaded together.
