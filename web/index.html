@@ -93,6 +93,12 @@
     <div class="split">
       <form class="card options" id="build-form">
         <h2>Build options</h2>
+        <label class="wide">Print type
+          <select name="mode">
+            <option value="multi">Multi-colour printer</option>
+            <option value="single">Single colour, glued together</option>
+          </select>
+        </label>
         <label class="wide">Physical size
           <span class="row">
             <select name="size_mode">
@@ -106,13 +112,31 @@
           <label>Colour height <input name="colour_height" type="number" step="any" value="0.6"></label>
           <label>Base thickness <input name="base_thickness" type="number" step="any" value="0.6"></label>
           <label>Base colour <input name="base_colour" value="auto" placeholder="auto | none | #rrggbb"></label>
-          <label title="Total clearance where pieces touch, split between them; bare edges and the base stay put">Edge offset (mm)
-            <input name="offset" type="number" step="any" min="0" value="0"></label>
           <label>Close (mm) <input name="close" type="number" step="any" value="0.01"></label>
         </div>
+        <fieldset id="single-opts" hidden disabled>
+          <div class="grid">
+            <label title="Total clearance where pieces touch, split between them; bare edges and the base stay put">Edge offset (mm)
+              <input name="offset" type="number" step="any" min="0" value="0.2"></label>
+            <label title="Pieces whose widest spot is under this, at the printed size, are too small to glue">Smallest piece (mm)
+              <input name="min_piece" type="number" step="any" min="0" value="2"></label>
+          </div>
+          <button type="button" class="next run" id="check-run">Check small pieces</button>
+          <label class="check"><input type="checkbox" name="merge"> merge small pieces into their neighbours</label>
+        </fieldset>
         <button class="run" type="submit">Build parts</button>
       </form>
       <div class="card result">
+        <div id="pieces" hidden>
+          <h2>Small pieces</h2>
+          <p class="meta" id="pieces-meta"></p>
+          <div class="pair">
+            <figure class="preview"><a id="flagged-link" target="_blank"><img id="flagged-img" alt="artwork with the small pieces marked"></a>
+              <figcaption>Too small, marked in magenta</figcaption></figure>
+            <figure class="preview"><a id="simplified-link" target="_blank"><img id="simplified-img" alt="artwork with the small pieces merged"></a>
+              <figcaption>With them merged</figcaption></figure>
+          </div>
+        </div>
         <h2>Parts</h2>
         <p class="meta" id="build-meta"></p>
         <div class="table-wrap" id="parts-wrap" hidden>

@@ -60,8 +60,8 @@ def new_job(data, filename):
     (JOBS_DIR / jid).mkdir(parents=True)
     (JOBS_DIR / jid / ("input" + ext)).write_bytes(data)
     job = {"id": jid, "state": "idle", "step": None, "log": "", "error": None, "input": "input" + ext,
-           "traced": False, "raw": False, "manifest": None, "preview": False, "verify": False,
-           "palette": [], "islands": None, "checks": [], "passed": None}
+           "traced": False, "raw": False, "manifest": None, "preview": False, "previewing": False,
+           "verify": False, "palette": [], "islands": None, "pieces": None, "checks": [], "passed": None}
     with jobs_lock:
         jobs[jid] = job
         save(job)
@@ -70,7 +70,7 @@ def new_job(data, filename):
 
 def public(job):
     out = {k: job.get(k) for k in ("id", "state", "step", "log", "error", "palette", "islands",
-                                   "manifest", "checks", "passed")}
+                                   "manifest", "checks", "passed", "previewing", "pieces")}
     base = f"/api/jobs/{job['id']}/files/"
     art = {}
     if job.get("input"):
@@ -79,6 +79,9 @@ def public(job):
         art["traced"] = base + "traced.svg"
     if job.get("raw"):
         art["raw"] = base + "traced.raw.svg"
+    if job.get("pieces"):
+        art["flagged"] = base + "check/flagged.svg"
+        art["simplified"] = base + "check/simplified.svg"
     if job.get("manifest"):
         art["manifest"] = base + "build/manifest.json"
         art["zip"] = f"/api/jobs/{job['id']}/zip"
@@ -164,7 +167,22 @@ def build_argv(job, opts):
     for key, flag, lo, hi in (("colour_height", "--colour-height", 0.01, 100),
                               ("base_thickness", "--base-thickness", 0, 100),
                               ("offset", "--offset", 0, 10),
-                              ("close", "--close", 0, 10)):
+                              ("close", "--close", 0, 10),
+                              ("merge_small", "--merge-small", 0, 100)):
+        v = number(opts, key, lo, hi)
+        if v is not None:
+            argv += [flag, str(v)]
+    bc = colour(opts, "base_colour")
+    if bc != "auto":
+        argv += ["--base-colour", bc]
+    return argv
+
+
+def check_argv(job, opts):
+    jd = job_dir(job)
+    argv = [sys.executable, str(ROOT / "scripts" / "small_pieces.py"), str(jd / "traced.svg"), str(jd / "check")]
+    for key, flag, lo, hi in (("width", "--width", 1, 2000), ("height", "--height", 1, 2000),
+                              ("base_thickness", "--base-thickness", 0, 100), ("min_piece", "--min-piece", 0, 100)):
         v = number(opts, key, lo, hi)
         if v is not None:
             argv += [flag, str(v)]
@@ -178,13 +196,18 @@ def reset_for(job, step):
     jd = job_dir(job)
     if step == "trace":
         shutil.rmtree(jd / "build", ignore_errors=True)
+        shutil.rmtree(jd / "check", ignore_errors=True)
+        job["pieces"] = None
         (jd / "traced.svg").unlink(missing_ok=True)
         (jd / "traced.raw.svg").unlink(missing_ok=True)
-        job.update(traced=False, raw=False, manifest=None, preview=False, verify=False,
+        job.update(traced=False, raw=False, manifest=None, preview=False, previewing=False, verify=False,
                    palette=[], islands=None, checks=[], passed=None)
+    elif step == "check":
+        shutil.rmtree(jd / "check", ignore_errors=True)
+        job["pieces"] = None
     elif step == "build":
         shutil.rmtree(jd / "build", ignore_errors=True)
-        job.update(manifest=None, preview=False, verify=False, checks=[], passed=None)
+        job.update(manifest=None, preview=False, previewing=False, verify=False, checks=[], passed=None)
     else:
         (jd / "build" / "verify.png").unlink(missing_ok=True)
         job.update(verify=False, checks=[], passed=None)
@@ -205,12 +228,16 @@ def after_step(job, step, opts):
                 job["palette"] = re.findall(r"#[0-9a-f]{6}", m.group(1).lower())
         m = re.search(r"(\d+) islands in (\d+) colours", job["log"])
         job["islands"] = int(m.group(1)) if m else None
+    elif step == "check":
+        m = re.search(r"flagged: (\d+) of (\d+)", job["log"])
+        if not m:
+            raise RuntimeError("small_pieces.py finished without a result")
+        job["pieces"] = {"flagged": int(m.group(1)), "total": int(m.group(2))}
     elif step == "build":
         mp = jd / "build" / "manifest.json"
         if not mp.is_file():
             raise RuntimeError("build.py finished but manifest.json is missing")
         job["manifest"] = json.loads(mp.read_text())
-        job["preview"] = (jd / "build" / "preview.png").is_file()
     elif step == "verify":
         job["verify"] = (jd / "build" / "verify.png").is_file()
         job["checks"] = []
@@ -248,10 +275,6 @@ def _execute(job, step, argv, opts, prepared=False):
             with jobs_lock:
                 begin(job, step)
         log, ok = _run_argv(argv)
-        if ok and step == "build":
-            plog, _ = _run_argv([sys.executable, str(ROOT / "scripts" / "preview.py"),
-                                 str(job_dir(job) / "build")])
-            log += ("" if not log or log.endswith("\n") else "\n") + plog
         with jobs_lock:
             job["log"] = log
             try:
@@ -266,7 +289,26 @@ def _execute(job, step, argv, opts, prepared=False):
             except Exception as e:
                 job["state"] = "error"
                 job["error"] = f"{type(e).__name__}: {e}"
+            previewing = step == "build" and job["state"] == "done"
+            if previewing:
+                job["previewing"] = True
             save(job)
+        if previewing:
+            _preview(job)
+
+
+def _preview(job):
+    """Runs after the build is reported done: the STLs are usable long before the picture is."""
+    manifest = job["manifest"]
+    bd = job_dir(job) / "build"
+    log, _ = _run_argv([sys.executable, str(ROOT / "scripts" / "preview.py"), str(bd)])
+    with jobs_lock:
+        if job["manifest"] is not manifest:  # a newer trace or build replaced these parts
+            return
+        job.update(previewing=False, preview=(bd / "preview.png").is_file())
+        if job["step"] == "build":
+            job["log"] += ("" if not job["log"] or job["log"].endswith("\n") else "\n") + log
+        save(job)
 
 
 def start(job, step, argv, opts):
@@ -373,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
             if seg == ["api", "jobs"]:
                 name = (parse_qs(u.query).get("filename") or ["input.png"])[0]
                 return self._json(public(new_job(self._body(MAX_UPLOAD), name)), 201)
-            if len(seg) == 4 and seg[:2] == ["api", "jobs"] and seg[3] in ("trace", "build", "verify"):
+            if len(seg) == 4 and seg[:2] == ["api", "jobs"] and seg[3] in ("trace", "check", "build", "verify"):
                 job = self._job(seg[2])
                 step = seg[3]
                 if job["state"] == "running":
@@ -383,10 +425,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not job.get("input"):
                         raise LookupError("upload an image first")
                     argv = trace_argv(job, opts)
-                elif step == "build":
+                elif step in ("check", "build"):
                     if not (job_dir(job) / "traced.svg").is_file():
                         return self._json({"error": "trace the image first"}, 409)
-                    argv = build_argv(job, opts)
+                    argv = (check_argv if step == "check" else build_argv)(job, opts)
                 else:
                     if not (job_dir(job) / "build" / "manifest.json").is_file():
                         return self._json({"error": "build the parts first"}, 409)

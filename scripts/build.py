@@ -10,12 +10,15 @@ import argparse
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 
 import shapely
 import trimesh
 from shapely.ops import unary_union
 
-from common import colour_name, load_colours, luminance, svg_to_size
+from clean_svg import write_svg
+from common import colour_name, load_colours, svg_to_size
+from small_pieces import base_of, merge_small
 
 ap = argparse.ArgumentParser()
 ap.add_argument("svg"); ap.add_argument("outdir")
@@ -30,6 +33,8 @@ ap.add_argument("--close", type=float, default=0.01,
 ap.add_argument("--offset", type=float, default=0,
                 help="mm; total clearance where two parts touch, split between them. Bare outer edges stay put; "
                      "the base and its colour stay full size (with no base, every colour shrinks at shared edges)")
+ap.add_argument("--merge-small", type=float, default=0,
+                help="mm; recolour pieces narrower than this into a neighbour (see small_pieces.py), 0 = keep all")
 a = ap.parse_args()
 os.makedirs(a.outdir, exist_ok=True)
 t, h = a.base_thickness, a.colour_height
@@ -38,20 +43,21 @@ if a.offset < 0:
 if a.base_colour == "none":
     t = 0
 
-geoms, s, centre = svg_to_size(load_colours(a.svg), a.width, None if a.width else (a.height or 200))
+height = None if a.width else (a.height or 200)
+if a.merge_small > 0:
+    # the simplified artwork becomes the build's source, so verify.py checks the parts against what was really built
+    art = load_colours(a.svg)
+    limit = a.merge_small / svg_to_size(art, a.width, height)[1]
+    root = ET.parse(a.svg).getroot()
+    a.svg = os.path.join(a.outdir, "simplified.svg")
+    write_svg(a.svg, merge_small(art, limit, base_of(art, a.base_colour, t)), root)
+geoms, s, centre = svg_to_size(load_colours(a.svg), a.width, height)
 GRID = 1e-4  # mm. STL stores float32: vertices closer than ~1e-5 mm collapse on export and break the seams, so snap to a grid
 snap = lambda g: shapely.set_precision(g, GRID)
 geoms = {k: snap(v.buffer(a.close).buffer(-a.close)) for k, v in geoms.items()}
 geoms = {k: v for k, v in geoms.items() if not v.is_empty}
 
-if a.base_colour == "auto":
-    base_c = min(geoms, key=luminance)
-elif a.base_colour == "none":
-    base_c = None
-else:
-    base_c = a.base_colour.lower()
-    if base_c not in geoms:
-        sys.exit(f"--base-colour {base_c} is not in the artwork; colours are: {', '.join(geoms)}")
+base_c = base_of(geoms, a.base_colour)
 
 foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
 if a.offset:

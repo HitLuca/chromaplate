@@ -44,7 +44,8 @@ uv run scripts/web.py --host 0.0.0.0 --port 8000   # reachable from other machin
 Upload an image, then run **Trace → Build → Verify**:
 
 - **Trace** shows the cleaned SVG and the palette; hover the input for a magnified loupe and click to pick exact colours (empty palette = auto-detect).
-- **Build** lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D picture, and offers an interactive view (drag to rotate, scroll to zoom; needs a browser with WebGL).
+- **Build** asks for the print type. *Single colour, glued together* adds the edge offset and a check that marks pieces too small to glue and shows the artwork with them merged into their neighbours.
+- **Build** also lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D picture, and offers an interactive view (drag to rotate, scroll to zoom; needs a browser with WebGL).
 - **Verify** shows the `verify.png` raster comparison and the pass/fail checks.
 
 ![The Trace step: detected palette, cleaned SVG preview and every script option](docs/web_trace.png)
@@ -104,7 +105,7 @@ Unit tests cover palette detection, SVG loading and island cleanup; one end-to-e
 ```text
 data/     sample inputs and the known-good reference SVG (03_cleaned.svg)
 scripts/  trace.py clean_svg.py build.py verify.py make_base.py split_stl.py
-          common.py   web.py (Web UI server)   preview.py (angled render of a build)
+          small_pieces.py common.py   web.py (Web UI server)   preview.py (angled render of a build)
 web/      index.html style.css app.js logo.png (served by web.py)
 docs/     sample renders + pipeline.md (full CLI reference and notes)
 out/      build outputs, gitignored: quickstart/ direct/ external/ web/

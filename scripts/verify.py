@@ -62,7 +62,8 @@ for p in man["parts"]:
     foot[p["hex"]] = faces_at(m, top)
     if p["has_base"]:
         base_bottom = faces_at(m, 0, up=False)
-    _, cnt = np.unique(m.edges_sorted, axis=0, return_counts=True)
+    e = m.edges_sorted.astype(np.int64)
+    _, cnt = np.unique(e[:, 0] * len(m.vertices) + e[:, 1], return_counts=True)  # far faster than unique(axis=0)
     check((cnt >= 2).all() and (cnt % 2 == 0).all(), f"{p['name']} closed", f"{len(m.faces)} faces, {(cnt < 2).sum()} open edges, {(cnt % 2).sum()} odd edges")
     want = svg_area[p["hex"]]
     check(abs(foot[p["hex"]].area - want) / want < 0.005, f"{p['name']} area",

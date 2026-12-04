@@ -89,11 +89,24 @@ Each colour's islands are extruded from the SVG geometry, so every part is a cle
 | `--base-thickness` | 0.6 | mm; `0` = no base |
 | `--base-colour` | `auto` | `auto` = darkest colour, or `#hex`, or `none` |
 | `--offset` | 0 | mm; total clearance where two parts touch, split between them. Bare outer edges stay put. With a base, the base plate and its colour stay full size and only the other colours give way; without a base every colour gives way at shared edges. A colour thinner than the offset disappears. |
+| `--merge-small` | 0 | mm; recolour pieces narrower than this into a neighbour before building (see below); `0` = keep all. The merged artwork is written to `<outdir>/simplified.svg`. |
 | `--close` | 0.01 | mm; heals corner-to-corner touches (see notes) |
 
 Layout in Z: base 0 .. `base-thickness`, colours on top up to `base + colour-height`. The base footprint is the union of every island, so gaps in the artwork stay open — only printed elements get a base. Parts are named after the nearest colour name (`black`, `light_green`, `peach` ...) and are centred on the origin, so they line up when loaded together.
 
 **The base colour part is two closed shells**: the base, and that colour's islands stacked on it, touching at z = base thickness. It is deliberately *not* a boolean union — see notes.
+
+## `small_pieces.py` — pieces too small to glue
+
+For single-colour printing, where every colour is printed on its own and glued onto the base.
+
+```bash
+uv run scripts/small_pieces.py out/art/traced.svg out/art/check --height 200 --min-piece 2
+```
+
+A piece is too small when its widest spot, at the printed size, is under `--min-piece` (default 2 mm), so a bigger print keeps more detail. It writes `flagged.svg` (those pieces marked) and `simplified.svg` (each recoloured to the neighbour it shares the longest border with). A piece with no neighbour joins the base colour, or is dropped when there is no base. The base colour is printed with the base, so its islands are never flagged. `--height`/`--width`, `--base-colour` and `--base-thickness` mean the same as for `build.py`; `build.py --merge-small MM` builds the simplified artwork.
+
+Only the widest spot counts: a large piece with a thin tail is not flagged. The width is measured before `--offset`.
 
 ## `verify.py` — check the result
 
