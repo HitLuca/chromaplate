@@ -44,7 +44,7 @@ uv run scripts/web.py --host 0.0.0.0 --port 8000   # reachable from other machin
 Upload an image, then run **Trace → Build → Verify**:
 
 - **Trace** shows the cleaned SVG and the palette; hover the input for a magnified loupe and click to pick exact colours (empty palette = auto-detect).
-- **Build** asks for the print type. *Single colour, glued together* adds the edge offset and a check that marks pieces too small to glue and shows the artwork with them merged into their neighbours.
+- **Build** asks for the print type. *Multi-colour printer* can cap how many colours print in one job (e.g. the printer's filament slots); the extra colours are shrunk by the edge offset and glued on later. The parts table's Print column and the `multicolour-…` / `glued-…` STL names (kept together in the zip) show which is which. *Single colour, glued together* adds the edge offset and a check that marks pieces too small to glue and shows the artwork with them merged into their neighbours.
 - **Build** also lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D picture, and offers an interactive view (drag to rotate, scroll to zoom; needs a browser with WebGL).
 - **Verify** shows the `verify.png` raster comparison and the pass/fail checks.
 

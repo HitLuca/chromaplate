@@ -296,6 +296,10 @@ $("#trace-form").addEventListener("submit", (e) => { e.preventDefault(); run("tr
 $("#build-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = formValues(e.target);
+  if (v.keep_colours) delete v.print_colours;  // an explicit colour list overrides the count
+  if (v.mode === "multi" && !v.print_colours && !v.keep_colours && job && (job.palette || []).length) {
+    v.print_colours = String(job.palette.length);  // blank = every traced colour prints
+  }
   const body = {};
   if (v.size_value) body[v.size_mode || "height"] = v.size_value;
   delete v.size_mode;
@@ -315,6 +319,7 @@ $("#check-run").addEventListener("click", () => {
 $('#build-form [name="mode"]').addEventListener("change", (e) => {
   const single = e.target.value === "single";
   $("#single-opts").hidden = $("#single-opts").disabled = !single;
+  $("#multi-opts").hidden = $("#multi-opts").disabled = single;
   render();
 });
 // a check result only describes the values it was run with
@@ -380,6 +385,7 @@ function render() {
     return chip;
   }));
   $("#trace-meta").textContent = job.islands ? `${job.islands} islands` : "";
+  $("#build-palette").textContent = (job.palette || []).length ? "Traced colours: " + job.palette.join("  ") : "";
   $("#trace-next").hidden = !art.traced;
   $("#build-next").hidden = !job.manifest;
   if (art.raw) {
@@ -463,6 +469,8 @@ function renderBuild(art) {
     sw.className = "swatch";
     sw.style.background = p.hex;
     name.append(sw, p.name + (p.has_base ? " + base" : ""));
+    const group = document.createElement("td");
+    group.textContent = p.glued ? "glue-on" : "multi-colour";
     const area = document.createElement("td");
     area.textContent = p.area_mm2.toFixed(1);
     const z = document.createElement("td");
@@ -473,7 +481,7 @@ function renderBuild(art) {
     a.download = p.file;
     a.textContent = "STL";
     dl.append(a);
-    tr.append(name, area, z, dl);
+    tr.append(name, group, area, z, dl);
     return tr;
   }));
   $("#parts-wrap").hidden = false;

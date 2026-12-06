@@ -172,6 +172,16 @@ def build_argv(job, opts):
         v = number(opts, key, lo, hi)
         if v is not None:
             argv += [flag, str(v)]
+    pc = number(opts, "print_colours", 0, 256, int)
+    if pc is not None:
+        argv += ["--print-colours", str(pc)]
+    keep = [c.strip().lower() for c in (opts.get("keep_colours") or "").split(",") if c.strip()]
+    if keep:
+        if not all(HEX.fullmatch(c) for c in keep):
+            raise ValueError("keep_colours must be comma-separated #rrggbb colours")
+        if pc:
+            raise ValueError("set printer colours or keep colours, not both")
+        argv += ["--keep-colours", ",".join(keep)]
     bc = colour(opts, "base_colour")
     if bc != "auto":
         argv += ["--base-colour", bc]
@@ -321,7 +331,8 @@ def zip_build(job):
     jd, bd = job_dir(job), job_dir(job) / "build"
     zpath = jd / "build.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(bd.iterdir()):
+        group = lambda f: 0 if f.name.startswith("multicolour-") else 1 if f.name.startswith("glued-") else 2
+        for f in sorted(bd.iterdir(), key=lambda f: (group(f), f.name)):
             if f.is_file():
                 z.write(f, f.name)
         if (jd / "traced.svg").is_file():
@@ -358,6 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         data = path.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(path.suffix.lower(), "application/octet-stream"))
+        if path.suffix.lower() == ".zip":
+            self.send_header("Content-Disposition", 'attachment; filename="chromaplate.zip"')
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -373,7 +386,16 @@ class Handler(BaseHTTPRequestHandler):
         with jobs_lock:
             job = jobs.get(jid)
         if job is None:
-            raise LookupError("job not found")
+            # the job folder survives a server restart; its job.json is the only state not kept in memory
+            path = JOBS_DIR / jid / "job.json"
+            if not re.fullmatch(r"[0-9a-f]{32}", jid) or not path.is_file():
+                raise LookupError("job not found")
+            job = json.loads(path.read_text())
+            if job.get("state") == "running":
+                job.update(state="error", error="the step was interrupted by a server restart")
+            job["previewing"] = False
+            with jobs_lock:
+                job = jobs.setdefault(jid, job)
         return job
 
     def do_GET(self):
