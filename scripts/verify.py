@@ -29,13 +29,21 @@ s, (cx, cy) = man["mm_per_unit"], man["svg_centre"]
 t, h = man["base_thickness"], man["colour_height"]
 ofs = man.get("offset", 0)
 full = load_colours(man["svg"])
-keep = man.get("base_colour") if t > 0 else None  # build leaves the base and its colour full size
+keep = set(man.get("keep_colours", [man["base_colour"]] if t > 0 else []))  # colours build printed full size
 if ofs:
-    # match build: each part gives up half the clearance only where it touches another colour
+    # match build: kept colours stay full size, so a glue-on gives up the whole offset against them and half
+    # against another glue-on
     d = ofs / (2 * s)
-    svg = {k: (g if k == keep else
-               g.difference(shapely.union_all([w for j, w in full.items() if j != k]).buffer(d)))
-           for k, g in full.items()}
+    fixed = shapely.union_all([g for k, g in full.items() if k in keep])
+    svg = {}
+    for k, g in full.items():
+        if k in keep:
+            svg[k] = g
+            continue
+        others = shapely.union_all([w for j, w in full.items() if j != k and j not in keep])
+        svg[k] = g.difference(fixed.buffer(2 * d))
+        if not others.is_empty:
+            svg[k] = svg[k].difference(others.buffer(d))
 else:
     svg = full
 svg_area = {k: g.area * s * s for k, g in svg.items()}

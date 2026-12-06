@@ -114,9 +114,22 @@
           <label>Base colour <input name="base_colour" value="auto" placeholder="auto | none | #rrggbb"></label>
           <label>Close (mm) <input name="close" type="number" step="any" value="0.01"></label>
         </div>
+        <fieldset id="multi-opts">
+          <div class="grid">
+            <label title="How many colours the printer prints in one job, the base colour included. Extra colours are shrunk by the edge offset and glued on later; blank = every colour prints full size">Printer colours
+              <input name="print_colours" type="number" min="1" placeholder="all"></label>
+            <label title="Clearance for the colours that will be glued on later">Edge offset (mm)
+              <input name="offset" type="number" step="any" min="0" value="0.2"></label>
+          </div>
+          <label class="wide">Print these full size (optional)
+            <input name="keep_colours" placeholder="top N colours — or #rrggbb,#rrggbb">
+          </label>
+          <p class="hint" id="build-palette"></p>
+          <p class="hint">Colours beyond the printer's slots are shrunk by the edge offset and glued on later.</p>
+        </fieldset>
         <fieldset id="single-opts" hidden disabled>
           <div class="grid">
-            <label title="Total clearance where pieces touch, split between them; bare edges and the base stay put">Edge offset (mm)
+            <label title="Total clearance for the pieces printed separately and glued on; bare edges and the base stay put">Edge offset (mm)
               <input name="offset" type="number" step="any" min="0" value="0.2"></label>
             <label title="Pieces whose widest spot is under this, at the printed size, are too small to glue">Smallest piece (mm)
               <input name="min_piece" type="number" step="any" min="0" value="2"></label>
@@ -141,7 +154,7 @@
         <p class="meta" id="build-meta"></p>
         <div class="table-wrap" id="parts-wrap" hidden>
           <table id="parts">
-            <thead><tr><th>Colour</th><th>Area mm²</th><th>Z range</th><th></th></tr></thead>
+            <thead><tr><th>Colour</th><th>Print</th><th>Area mm²</th><th>Z range</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

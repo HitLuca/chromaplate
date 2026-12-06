@@ -80,7 +80,7 @@ The palette is **detected**: colours ranked by visible area, skipping any within
 uv run scripts/build.py data/03_cleaned.svg out/direct --height 200 --base-thickness 0.6
 ```
 
-Each colour's islands are extruded from the SVG geometry, so every part is a clean, separate mesh with no external STL tool and no triangle classification. Output: `<colour>.stl` per colour and `manifest.json`.
+Each colour's islands are extruded from the SVG geometry, so every part is a clean, separate mesh with no external STL tool and no triangle classification. Output: `multicolour-<colour>.stl` for the colours in the printer's set, `glued-<colour>.stl` for the parts to glue on later, and `manifest.json` (each part carries `file` and `glued`).
 
 | Option | Default | |
 | --- | --- | --- |
@@ -88,7 +88,9 @@ Each colour's islands are extruded from the SVG geometry, so every part is a cle
 | `--colour-height` | 0.6 | mm, thickness of the coloured layer |
 | `--base-thickness` | 0.6 | mm; `0` = no base |
 | `--base-colour` | `auto` | `auto` = darkest colour, or `#hex`, or `none` |
-| `--offset` | 0 | mm; total clearance where two parts touch, split between them. Bare outer edges stay put. With a base, the base plate and its colour stay full size and only the other colours give way; without a base every colour gives way at shared edges. A colour thinner than the offset disappears. |
+| `--offset` | 0 | mm; total clearance for the colours printed separately and glued on later, split between two glue-ons where they touch. A glue-on facing a kept colour (below) gives the whole offset, since the kept colours and the base plate stay full size. Bare outer edges stay put. A colour thinner than the offset disappears. |
+| `--print-colours N` | 0 | how many colours the printer prints in one job, the base colour included. The rest are shrunk by `--offset` and glued on later. `0` = only the base colour. |
+| `--keep-colours '#hex,#hex'` | — | print these colours full size instead of the N largest; the rest are shrunk by `--offset` and glued on later. The base colour is always kept. |
 | `--merge-small` | 0 | mm; recolour pieces narrower than this into a neighbour before building (see below); `0` = keep all. The merged artwork is written to `<outdir>/simplified.svg`. |
 | `--close` | 0.01 | mm; heals corner-to-corner touches (see notes) |
 

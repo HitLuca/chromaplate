@@ -31,8 +31,14 @@ ap.add_argument("--base-colour", default="auto", help="'auto' = darkest colour, 
 ap.add_argument("--close", type=float, default=0.01,
                 help="mm; grow-then-shrink that heals corner-to-corner touches (else meshes are non-manifold)")
 ap.add_argument("--offset", type=float, default=0,
-                help="mm; total clearance where two parts touch, split between them. Bare outer edges stay put; "
-                     "the base and its colour stay full size (with no base, every colour shrinks at shared edges)")
+                help="mm; total clearance for the colours that are printed separately and glued on. Bare outer "
+                     "edges stay put; the kept colours and the base stay full size")
+ap.add_argument("--print-colours", type=int, default=0,
+                help="how many colours the printer prints in one job, the base colour included; the rest get "
+                     "--offset and are glued on later. 0 = only the base colour")
+ap.add_argument("--keep-colours",
+                help="comma-separated #hex colours to print full size instead of the N largest; the rest get "
+                     "--offset. The base colour is always kept")
 ap.add_argument("--merge-small", type=float, default=0,
                 help="mm; recolour pieces narrower than this into a neighbour (see small_pieces.py), 0 = keep all")
 a = ap.parse_args()
@@ -40,6 +46,15 @@ os.makedirs(a.outdir, exist_ok=True)
 t, h = a.base_thickness, a.colour_height
 if a.offset < 0:
     sys.exit("--offset must be >= 0 (it only shrinks parts for gluing)")
+if a.print_colours < 0:
+    sys.exit("--print-colours must be >= 0")
+if a.print_colours and a.keep_colours:
+    sys.exit("give --print-colours or --keep-colours, not both")
+keep_arg = [c.strip().lower() for c in (a.keep_colours or "").split(",") if c.strip()]
+if a.keep_colours is not None and not keep_arg:
+    sys.exit("--keep-colours needs at least one #rrggbb colour")
+if not all(len(c) == 7 and c[0] == "#" and all(d in "0123456789abcdef" for d in c[1:]) for c in keep_arg):
+    sys.exit("--keep-colours must be comma-separated #rrggbb colours")
 if a.base_colour == "none":
     t = 0
 
@@ -58,23 +73,39 @@ geoms = {k: snap(v.buffer(a.close).buffer(-a.close)) for k, v in geoms.items()}
 geoms = {k: v for k, v in geoms.items() if not v.is_empty}
 
 base_c = base_of(geoms, a.base_colour)
+# colours printed at full size in the multicolour job; the rest are glue-ons that give way to --offset
+keep = {base_c} if t > 0 else set()
+if keep_arg:
+    keep |= set(keep_arg)
+elif a.print_colours:
+    rest = [k for k in sorted(geoms, key=lambda k: -geoms[k].area) if k not in keep]
+    keep |= set(rest[:max(0, a.print_colours - len(keep))])
+unknown = set(keep_arg) - set(geoms)
+if unknown:
+    print(f"warning: --keep-colours names colours not in the artwork: {', '.join(sorted(unknown))}", file=sys.stderr)
 
 foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
 if a.offset:
-    # --offset is the total clearance between two parts, so each gives up half of it where they touch.
-    # Bare outer edges stay put; the base plate and its colour stay full size.
+    # --offset is the total clearance between two parts. Kept colours and the base plate stay full size, so a
+    # glue-on gives up the whole offset against them and half against another glue-on.
     d = a.offset / 2
-    keep = base_c if t > 0 else None
-    moved = {k: v.difference(unary_union([w for j, w in geoms.items() if j != k]).buffer(d))
-             for k, v in geoms.items() if k != keep}
+    fixed = unary_union([w for j, w in geoms.items() if j in keep])
+    moved = {}
+    for k, v in geoms.items():
+        if k in keep:
+            continue
+        other = unary_union([w for j, w in geoms.items() if j != k and j not in keep])
+        moved[k] = v.difference(fixed.buffer(2 * d))
+        if not other.is_empty:
+            moved[k] = moved[k].difference(other.buffer(d))
     gone = [k for k, v in moved.items() if v.is_empty]
     if gone:
         print(f"warning: --offset {a.offset} mm removed every island of {', '.join(gone)}", file=sys.stderr)
-    geoms = {k: v for k, v in geoms.items() if k == keep}
-    geoms.update({k: snap(v) for k, v in moved.items() if not v.is_empty})
+    geoms = {**{k: v for k, v in geoms.items() if k in keep},
+             **{k: snap(v) for k, v in moved.items() if not v.is_empty}}
     if not geoms:
         sys.exit(f"--offset {a.offset} mm removed every colour")
-    if keep is None:
+    if base_c is None:
         foot = snap(unary_union(list(geoms.values())).buffer(a.close).buffer(-a.close))
 
 
@@ -90,7 +121,7 @@ for k in sorted(geoms, key=lambda k: -geoms[k].area):
     names[k] = colour_name(k, names.values())
 
 parts = []
-for k, geom in geoms.items():
+for k, geom in sorted(geoms.items(), key=lambda kv: (kv[0] not in keep, -kv[1].area)):
     if k == base_c and t > 0:
         # base colour: base footprint (0..t) and the islands stacked on it (t..t+h) as two closed shells touching at z=t.
         # Not a boolean union: coplanar/coincident faces make booleans leave sliver faces that crack when STL rounds to
@@ -98,17 +129,18 @@ for k, geom in geoms.items():
         mesh = trimesh.util.concatenate([prisms(foot, 0, t), prisms(geom, t, t + h)])
     else:
         mesh = prisms(geom, t, t + h)
-    fn = f"{names[k]}.stl"
+    fn = f"{'multicolour' if k in keep else 'glued'}-{names[k]}.stl"
     mesh.export(os.path.join(a.outdir, fn))
-    parts.append({"name": names[k], "hex": k, "file": fn, "area_mm2": round(geom.area, 2),
-                  "has_base": k == base_c and t > 0,
+    parts.append({"name": names[k], "hex": k, "file": fn, "glued": k not in keep,
+                  "area_mm2": round(geom.area, 2), "has_base": k == base_c and t > 0,
                   "z": [round(float(mesh.bounds[0][2]), 3), round(float(mesh.bounds[1][2]), 3)]})
     print(f"{k} {names[k]:11s} {len(mesh.faces):7d} faces  z {parts[-1]['z'][0]}..{parts[-1]['z'][1]}")
 
 x0, y0, x1, y1 = foot.bounds
 # svg path is stored relative to the manifest so the project folder can be moved
 json.dump({"svg": os.path.relpath(a.svg, a.outdir), "mm_per_unit": s, "svg_centre": centre, "size_mm": [round(x1 - x0, 2), round(y1 - y0, 2)],
-           "colour_height": h, "base_thickness": t, "offset": a.offset, "base_colour": base_c,
+           "colour_height": h, "base_thickness": t, "offset": a.offset, "print_colours": a.print_colours,
+           "keep_colours": sorted(keep), "base_colour": base_c,
            "footprint_mm2": round(foot.area, 2), "parts": parts},
           open(os.path.join(a.outdir, "manifest.json"), "w"), indent=1)
 print(f"{x1 - x0:.1f} x {y1 - y0:.1f} mm, base {t} mm ({'merged into ' + names[base_c] if base_c and t else 'none'}) -> {a.outdir}/")
