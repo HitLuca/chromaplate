@@ -1,5 +1,38 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+$$(".tip").forEach((b) => b.setAttribute("aria-label", "About: " + b.dataset.tip));
+
+// trace detail presets: upscale_to drives cost; denoise stays at 3 so thin outlines survive
+const TRACE_PRESETS = [
+  { name: "Fast", upscale_to: 1500, denoise: 3, flat_tolerance: 16, speckle: 8, corner: 60 },
+  { name: "Balanced", upscale_to: 2000, denoise: 3, flat_tolerance: 16, speckle: 4, corner: 60 },
+  { name: "Detailed", upscale_to: 3000, denoise: 3, flat_tolerance: 16, speckle: 2, corner: 50 },
+];
+const PRESET_FIELDS = ["upscale_to", "denoise", "flat_tolerance", "speckle", "corner"];
+function flashField(el) {
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
+  el.addEventListener("animationend", () => el.classList.remove("flash"), { once: true });
+}
+function applyTracePreset(i, animate = false) {
+  const p = TRACE_PRESETS[i];
+  if (!p) return;
+  for (const [k, v] of Object.entries(p)) {
+    if (k === "name") continue;
+    const el = $(`#trace-form [name="${k}"]`);
+    if (el && String(el.value) !== String(v)) {
+      el.value = v;
+      if (animate) flashField(el);
+    }
+  }
+  $("#detail-name").textContent = p.name;
+}
+$("#detail-preset").addEventListener("input", (e) => applyTracePreset(Number(e.target.value), true));
+$("#trace-form").addEventListener("input", (e) => {
+  if (PRESET_FIELDS.includes(e.target.name)) $("#detail-name").textContent = "Custom";
+});
+applyTracePreset(Number($("#detail-preset").value));
 
 const TOKEN = new URLSearchParams(location.search).get("token");
 if (TOKEN) {
