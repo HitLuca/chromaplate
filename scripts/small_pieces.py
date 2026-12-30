@@ -41,15 +41,24 @@ def too_small(p, limit):
     return p.buffer(-limit / 2).is_empty
 
 
+def _keep_set(keep):
+    return {keep} if isinstance(keep, str) else set(keep or ())
+
+
 def flagged(geoms, limit, keep):
-    return [(c, p) for c, g in geoms.items() if c != keep for p in polygons(g) if too_small(p, limit)]
+    keep = _keep_set(keep)
+    return [(c, p) for c, g in geoms.items() if c not in keep for p in polygons(g) if too_small(p, limit)]
 
 
-def merge_small(geoms, limit, keep):
+def merge_small(geoms, limit, keep, base=None):
     """Recolour every too-small piece to the neighbour it borders most. A piece with no neighbour joins the base colour,
-    or is dropped when there is no base. limit is in SVG units."""
+    or is dropped when there is no base. limit is in SVG units. keep is the base colour or a set of colours printed
+    without gluing, which are left alone."""
+    keep = _keep_set(keep)
+    if base is None and len(keep) == 1:
+        base = next(iter(keep))
     pieces = dict(enumerate((c, p) for c, g in geoms.items() for p in polygons(g)))
-    queue = deque(sorted((i for i, (c, p) in pieces.items() if c != keep and too_small(p, limit)),
+    queue = deque(sorted((i for i, (c, p) in pieces.items() if c not in keep and too_small(p, limit)),
                          key=lambda i: pieces[i][1].area))
     uid = len(pieces)
     steps = 4 * uid  # guards against a merge that fails to join and bounces between colours
@@ -65,7 +74,7 @@ def merge_small(geoms, limit, keep):
         grown, border = p.buffer(2 * TOUCH), Counter()
         for j in near:
             border[pieces[j][0]] += grown.intersection(pieces[j][1]).area
-        target = max(border, key=border.get) if border else keep
+        target = max(border, key=border.get) if border else base
         if target is None:
             continue
         joined = [p] + [pieces.pop(j)[1] for j in near if pieces[j][0] == target]
@@ -73,7 +82,7 @@ def merge_small(geoms, limit, keep):
         closed = unary_union(joined).buffer(TOUCH, join_style="mitre").buffer(-TOUCH, join_style="mitre")
         for q in polygons(closed.simplify(TOUCH / 5)):
             pieces[uid] = (target, q)
-            if target != keep and too_small(q, limit):
+            if target not in keep and too_small(q, limit):
                 queue.append(uid)
             uid += 1
     out = {}
@@ -108,14 +117,33 @@ def main():
     ap.add_argument("--min-piece", type=float, default=2, help="mm; narrower pieces are too small")
     ap.add_argument("--base-colour", default="auto", help="'auto' = darkest colour, '#hex', or 'none'")
     ap.add_argument("--base-thickness", type=float, default=0.6, help="mm, 0 = no base")
+    ap.add_argument("--print-colours", type=int, default=0,
+                    help="how many colours print in one multicolour job (base included); the rest are glue-ons")
+    ap.add_argument("--keep-colours",
+                    help="comma-separated #hex colours printed full size in the multicolour job (the rest are glue-ons)")
     a = ap.parse_args()
+    keep_arg = [c.strip().lower() for c in (a.keep_colours or "").split(",") if c.strip()]
+    if a.print_colours < 0:
+        sys.exit("--print-colours must be >= 0")
+    if a.print_colours and a.keep_colours:
+        sys.exit("give --print-colours or --keep-colours, not both")
+    if a.keep_colours is not None and not keep_arg:
+        sys.exit("--keep-colours needs at least one #rrggbb colour")
+    if not all(len(c) == 7 and c[0] == "#" and all(d in "0123456789abcdef" for d in c[1:]) for c in keep_arg):
+        sys.exit("--keep-colours must be comma-separated #rrggbb colours")
     geoms = load_colours(a.svg)
     mm_per_unit = svg_to_size(geoms, a.width, None if a.width else (a.height or 200))[1]
     limit = a.min_piece / mm_per_unit
-    keep = base_of(geoms, a.base_colour, a.base_thickness)
+    base = base_of(geoms, a.base_colour, a.base_thickness)
+    keep = {base} if base else set()
+    if keep_arg:
+        keep |= set(keep_arg)
+    elif a.print_colours:
+        rest = [c for c in sorted(geoms, key=lambda c: -geoms[c].area) if c not in keep]
+        keep |= set(rest[:max(0, a.print_colours - len(keep))])
     small = flagged(geoms, limit, keep)
-    total = sum(len(polygons(g)) for c, g in geoms.items() if c != keep)
-    merged = merge_small(geoms, limit, keep)
+    total = sum(len(polygons(g)) for c, g in geoms.items() if c not in keep)
+    merged = merge_small(geoms, limit, keep, base)
     root = ET.parse(a.svg).getroot()
     os.makedirs(a.outdir, exist_ok=True)
     mark(os.path.join(a.outdir, "flagged.svg"), geoms, small, root, 2 / mm_per_unit)
@@ -126,7 +154,7 @@ def main():
     for c, n in Counter(c for c, _ in small).most_common():
         print(f"  {c} {names[c]}: {n}")
     print(f"flagged: {len(small)} of {total} glued pieces are narrower than {a.min_piece} mm")
-    print(f"after merging: {sum(len(polygons(g)) for c, g in merged.items() if c != keep)} glued pieces")
+    print(f"after merging: {sum(len(polygons(g)) for c, g in merged.items() if c not in keep)} glued pieces")
 
 
 if __name__ == "__main__":

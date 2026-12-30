@@ -31,6 +31,15 @@ def test_base_colour_and_larger_prints_are_not_flagged():
     assert len(flagged(geoms, 5, "#000000")) == 1  # a smaller print means a larger limit in artwork units
 
 
+def test_multicolour_kept_colours_are_not_flagged_or_merged():
+    geoms = {"#000000": box(0, 0, 10, 10), "#ff0000": box(10, 0, 11, 4), "#0000ff": box(20, 20, 21, 21)}
+    keep = {"#000000", "#ff0000"}
+    assert [c for c, _ in flagged(geoms, 3, keep)] == ["#0000ff"]
+    merged = merge_small(geoms, 3, keep, "#000000")
+    assert merged["#ff0000"].area == pytest.approx(4, rel=1e-3)
+    assert merged["#000000"].area == pytest.approx(101, rel=1e-3)
+
+
 def test_build_merging_small_pieces_verifies(run_script, tmp_path):
     svg = tmp_path / "art.svg"
     svg.write_text(
