@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,13 @@ def save(job):
     (job_dir(job) / "job.json").write_text(json.dumps(job, indent=1))
 
 
+def clean_name(name, strip_ext=False):
+    if strip_ext:
+        name = Path(name).stem
+    name = re.sub(r"[^A-Za-z0-9._ -]+", "_", name or "").strip(" .")[:80]
+    return "chromaplate" if re.fullmatch(r"[_ -]*", name) else name
+
+
 def new_job(data, filename):
     ext = Path(filename).suffix.lower()
     if ext not in IMAGE_EXT:
@@ -59,7 +67,8 @@ def new_job(data, filename):
     jid = uuid.uuid4().hex
     (JOBS_DIR / jid).mkdir(parents=True)
     (JOBS_DIR / jid / ("input" + ext)).write_bytes(data)
-    job = {"id": jid, "state": "idle", "step": None, "log": "", "error": None, "input": "input" + ext,
+    job = {"id": jid, "name": clean_name(filename, strip_ext=True), "created": time.time(),
+           "state": "idle", "step": None, "log": "", "error": None, "input": "input" + ext,
            "traced": False, "raw": False, "manifest": None, "preview": False, "previewing": False,
            "verify": False, "palette": [], "islands": None, "pieces": None, "checks": [], "passed": None}
     with jobs_lock:
@@ -69,8 +78,9 @@ def new_job(data, filename):
 
 
 def public(job):
-    out = {k: job.get(k) for k in ("id", "state", "step", "log", "error", "palette", "islands",
-                                   "manifest", "checks", "passed", "previewing", "pieces")}
+    out = {k: job.get(k) for k in ("id", "name", "created", "state", "step", "log", "error", "palette",
+                                   "islands", "manifest", "checks", "passed", "previewing", "pieces",
+                                   "forms")}
     base = f"/api/jobs/{job['id']}/files/"
     art = {}
     if job.get("input"):
@@ -199,6 +209,16 @@ def check_argv(job, opts):
     bc = colour(opts, "base_colour")
     if bc != "auto":
         argv += ["--base-colour", bc]
+    pc = number(opts, "print_colours", 0, 256, int)
+    if pc is not None:
+        argv += ["--print-colours", str(pc)]
+    keep = [c.strip().lower() for c in (opts.get("keep_colours") or "").split(",") if c.strip()]
+    if keep:
+        if not all(HEX.fullmatch(c) for c in keep):
+            raise ValueError("keep_colours must be comma-separated #rrggbb colours")
+        if pc:
+            raise ValueError("set printer colours or keep colours, not both")
+        argv += ["--keep-colours", ",".join(keep)]
     return argv
 
 
@@ -327,6 +347,21 @@ def start(job, step, argv, opts):
     threading.Thread(target=_execute, args=(job, step, argv, opts, True), daemon=True).start()
 
 
+def list_jobs():
+    out = []
+    for d in sorted(JOBS_DIR.glob("*/job.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            j = json.loads(d.read_text())
+        except (OSError, ValueError):
+            continue
+        name = j.get("name") or clean_name((d.parent.name)[:8])
+        out.append({"id": j.get("id") or d.parent.name, "name": name,
+                    "created": j.get("created") or d.stat().st_mtime, "state": j.get("state"),
+                    "traced": bool(j.get("traced")), "built": bool(j.get("manifest")),
+                    "preview": bool(j.get("preview")), "input": j.get("input")})
+    return out[:50]
+
+
 def zip_build(job):
     jd, bd = job_dir(job), job_dir(job) / "build"
     zpath = jd / "build.zip"
@@ -363,14 +398,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _file(self, path):
+    def _file(self, path, download=None):
         if not path.is_file():
             return self._json({"error": "not found"}, 404)
         data = path.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(path.suffix.lower(), "application/octet-stream"))
-        if path.suffix.lower() == ".zip":
-            self.send_header("Content-Disposition", 'attachment; filename="chromaplate.zip"')
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -411,10 +446,13 @@ class Handler(BaseHTTPRequestHandler):
             if not self._auth(u):
                 return self._json({"error": "unauthorised"}, 401)
             seg = [s for s in u.path.split("/") if s]
+            if seg == ["api", "jobs"]:
+                return self._json(list_jobs())
             if len(seg) == 3 and seg[:2] == ["api", "jobs"]:
                 return self._json(public(self._job(seg[2])))
             if len(seg) == 4 and seg[:2] == ["api", "jobs"] and seg[3] == "zip":
-                return self._file(zip_build(self._job(seg[2])))
+                job = self._job(seg[2])
+                return self._file(zip_build(job), f"{job.get('name') or 'chromaplate'}.zip")
             if len(seg) >= 5 and seg[:2] == ["api", "jobs"] and seg[3] == "files":
                 job = self._job(seg[2])
                 jd = job_dir(job).resolve()
@@ -437,12 +475,24 @@ class Handler(BaseHTTPRequestHandler):
             if seg == ["api", "jobs"]:
                 name = (parse_qs(u.query).get("filename") or ["input.png"])[0]
                 return self._json(public(new_job(self._body(MAX_UPLOAD), name)), 201)
+            if len(seg) == 4 and seg[:2] == ["api", "jobs"] and seg[3] == "name":
+                job = self._job(seg[2])
+                raw = (json.loads(self._body(64 * 1024) or b"{}").get("name") or "").strip()
+                if not raw:
+                    raise ValueError("name must not be empty")
+                with jobs_lock:
+                    job["name"] = clean_name(raw)
+                    save(job)
+                return self._json(public(job))
             if len(seg) == 4 and seg[:2] == ["api", "jobs"] and seg[3] in ("trace", "check", "build", "verify"):
                 job = self._job(seg[2])
                 step = seg[3]
                 if job["state"] == "running":
                     return self._json({"error": "a step is already running"}, 409)
                 opts = json.loads(self._body(1024 * 1024) or b"{}") if step != "verify" else {}
+                form = opts.pop("_form", None)
+                if form is not None:
+                    job.setdefault("forms", {})[step] = form
                 if step == "trace":
                     if not job.get("input"):
                         raise LookupError("upload an image first")

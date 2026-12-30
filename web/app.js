@@ -29,15 +29,20 @@ function applyTracePreset(i, animate = false) {
   $("#detail-name").textContent = p.name;
 }
 $("#detail-preset").addEventListener("input", (e) => applyTracePreset(Number(e.target.value), true));
+function syncPresetName() {
+  const p = TRACE_PRESETS[Number($("#detail-preset").value)];
+  const custom = PRESET_FIELDS.some((k) => String($(`#trace-form [name="${k}"]`).value) !== String(p[k]));
+  $("#detail-name").textContent = custom ? "Custom" : p.name;
+}
 $("#trace-form").addEventListener("input", (e) => {
-  if (PRESET_FIELDS.includes(e.target.name)) $("#detail-name").textContent = "Custom";
+  if (PRESET_FIELDS.includes(e.target.name)) syncPresetName();
 });
 applyTracePreset(Number($("#detail-preset").value));
 
 const TOKEN = new URLSearchParams(location.search).get("token");
 if (TOKEN) {
   sessionStorage.setItem("cp_token", TOKEN);
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(null, "", location.pathname + location.hash);
 }
 const withToken = (url) => {
   const t = sessionStorage.getItem("cp_token");
@@ -48,6 +53,9 @@ let job = null;
 let pollTimer = null;
 let versions = { trace: 0, check: 0, build: 0, verify: 0 };
 let piecesStale = false;
+let keepColours = [];
+let baseColour = "auto";
+let paletteManual = false;
 let renderedBuild = -1;
 let toastTimer = null;
 let viewerData = null;
@@ -60,7 +68,18 @@ let raf = null;
 function showPanel(name) {
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + name));
   $$(".step").forEach((b) => b.classList.toggle("active", b.dataset.panel === name));
+  if (job) {
+    history.replaceState(null, "", "#job=" + encodeURIComponent(job.id) + "&panel=" + encodeURIComponent(name));
+  }
 }
+
+function enterApp(panel) {
+  $("#start").hidden = true;
+  $("#steps").hidden = false;
+  showPanel(panel);
+}
+$("#start-new").addEventListener("click", () => enterApp("upload"));
+$("#start-continue").addEventListener("click", () => { $("#projects").hidden = false; });
 
 $$(".step").forEach((b) => b.addEventListener("click", () => showPanel(b.dataset.panel)));
 
@@ -96,23 +115,209 @@ async function upload(file) {
     if (!r.ok) throw new Error(j.error || r.statusText);
     clearInterval(pollTimer);
     job = j;
+    $("#project-name").value = j.name || "";
+    $("#project-bar").hidden = false;
     $("#input-img").src = withToken(j.artifacts.input);
     $("#input-name").textContent = file.name;
     $("#input-preview").hidden = false;
     versions = { trace: 0, check: 0, build: 0, verify: 0 };
     renderedBuild = -1;
     viewerData = null;
+    keepPick.src = ""; keepPick.canvas = null; keepPick.ctx = null;
+    $("#keep-img").removeAttribute("src");
     resetResults();
+    $('#build-form [name="print_colours"]').value = "";
+    baseColour = "auto";
+    keepColours = [];
+    renderKeep();
     pickState.picked = [];
+    paletteManual = false;
     loadPicker(withToken(j.artifacts.input));
     render();
     showPanel("trace");
     setStatus("idle", "Image ready");
+    refreshProjects();
   } catch (e) {
     setStatus("error", "Upload failed");
     toast(e.message);
   }
 }
+
+// ------------------------------------------------------------------ projects
+function setSelectValue(el, value) {
+  if (value != null && value !== "" && ![...el.options].some((o) => o.value === String(value))) {
+    const o = document.createElement("option");
+    o.value = String(value);
+    o.textContent = String(value);
+    el.append(o);
+  }
+  el.value = value == null ? "" : String(value);
+}
+
+function applyForm(form, vals) {
+  if (!vals) return;
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") el.checked = !!vals[el.name];
+    else if (el.name in vals) {
+      if (el.tagName === "SELECT") setSelectValue(el, vals[el.name]);
+      else el.value = vals[el.name];
+    }
+  }
+}
+
+const hexLum = (h) => { const [r, g, b] = hexRgb(h); return 0.299 * r + 0.587 * g + 0.114 * b; };
+
+function renderBase() {
+  const pal = (job && job.palette) || [];
+  const darkest = pal.length ? pal.reduce((best, c) => hexLum(c) < hexLum(best) ? c : best, pal[0]) : null;
+  const values = ["auto", "none", ...pal];
+  if (!values.includes(baseColour)) values.push(baseColour);
+  const chip = (value, label, swatch, title) => {
+    const on = baseColour === value;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip keep" + (on ? " selected" : "");
+    b.title = title || label;
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    if (swatch) {
+      const sw = document.createElement("i");
+      sw.style.background = swatch;
+      b.append(sw);
+    }
+    const code = document.createElement("code");
+    code.textContent = label;
+    b.append(code);
+    if (on) {
+      const tick = document.createElement("b");
+      tick.textContent = "✓";
+      b.append(tick);
+    }
+    b.addEventListener("click", () => {
+      baseColour = value;
+      piecesStale = true;
+      $("#pieces").hidden = true;
+      renderBase();
+    });
+    return b;
+  };
+  $("#base-colour-chips").replaceChildren(
+    chip("auto", "auto" + (darkest ? " (darkest)" : ""), darkest || "", "auto = darkest traced colour"),
+    chip("none", "none", "", "none = no base"),
+    ...pal.map((c) => chip(c, c, c, c)),
+  );
+  $('#build-form [name="base_colour"]').value = baseColour;
+}
+
+function syncPrintColours() {
+  const el = $('#build-form [name="print_colours"]');
+  const cur = el.value;
+  const n = (job && job.palette && job.palette.length) || 12;
+  if (el.dataset.count === String(n)) return;
+  el.dataset.count = String(n);
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = "all traced colours";
+  el.replaceChildren(all, ...Array.from({ length: n }, (_, i) => {
+    const o = document.createElement("option");
+    o.value = o.textContent = String(i + 1);
+    return o;
+  }));
+  setSelectValue(el, cur);
+}
+
+function syncBuildMode() {
+  const single = $('#build-form [name="mode"]').value === "single";
+  $("#single-opts").hidden = $("#single-opts").disabled = !single;
+  $("#multi-opts").hidden = $("#multi-opts").disabled = single;
+}
+
+async function openJob(id, panel) {
+  try {
+    const r = await fetch(withToken(`/api/jobs/${id}`));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    clearInterval(pollTimer);
+    pollTimer = null;
+    job = j;
+    $("#project-name").value = j.name || "";
+    $("#project-bar").hidden = false;
+    versions = { trace: 0, check: 0, build: 0, verify: 0 };
+    renderedBuild = -1;
+    viewerData = null;
+    piecesStale = false;
+    keepPick.src = ""; keepPick.canvas = null; keepPick.ctx = null;
+    $("#keep-img").removeAttribute("src");
+    resetResults();
+    const art = j.artifacts || {};
+    pickState.picked = [];
+    if (art.input) {
+      $("#input-img").src = withToken(art.input);
+      $("#input-name").textContent = j.name || "";
+      $("#input-preview").hidden = false;
+      loadPicker(withToken(art.input));
+    } else {
+      $("#input-preview").hidden = true;
+      $("#picker-block").hidden = true;
+    }
+    const forms = j.forms || {};
+    syncPrintColours();
+    $('#build-form [name="base_colour"]').value = "auto";
+    applyForm($("#trace-form"), forms.trace);
+    applyForm($("#build-form"), forms.build || forms.check);
+    baseColour = $('#build-form [name="base_colour"]').value || "auto";
+    syncBuildMode();
+    syncPresetName();
+    keepColours = ($('#build-form [name="keep_colours"]').value || "").split(",").filter(Boolean);
+    renderKeep();
+    const savedPalette = ((forms.trace || {}).palette || "").trim();
+    paletteManual = !!savedPalette;
+    pickState.picked = savedPalette ? savedPalette.split(",").filter(Boolean) : [...(j.palette || [])];
+    renderPicks();
+    render();
+    const can = j.can || {};
+    const fallback = j.manifest ? "build" : art.traced ? "trace" : "upload";
+    enterApp(panel && (panel === "upload" || can[panel]) ? panel : fallback);
+    if (j.state === "running") poll();
+  } catch (e) {
+    toast(e.message);
+    $("#project-bar").hidden = true;
+    history.replaceState(null, "", location.pathname);
+  }
+}
+
+async function refreshProjects() {
+  try {
+    const r = await fetch(withToken("/api/jobs"));
+    if (!r.ok) return;
+    const list = await r.json();
+    $("#project-list").replaceChildren(...list.map((p) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "project" + (job && job.id === p.id ? " active" : "");
+      const img = document.createElement("img");
+      if (p.input) img.src = withToken(`/api/jobs/${p.id}/files/${p.input}`);
+      img.alt = "";
+      const name = document.createElement("span");
+      name.className = "project-name";
+      name.textContent = p.name;
+      const meta = document.createElement("span");
+      meta.className = "project-meta";
+      meta.textContent = `${new Date(p.created * 1000).toLocaleString()} · ` +
+        (p.built ? "built" : p.traced ? "traced" : "uploaded");
+      b.append(img, name, meta);
+      b.addEventListener("click", () => openJob(p.id));
+      li.append(b);
+      return li;
+    }));
+    if (list.length === 0) $("#projects").hidden = true;
+    $("#start-continue").disabled = list.length === 0;
+  } catch (e) { /* the list is optional */ }
+}
+refreshProjects();
+const hashParams = new URLSearchParams(location.hash.slice(1));
+if (hashParams.get("job")) openJob(hashParams.get("job"), hashParams.get("panel"));
 
 $("#drop").addEventListener("click", () => $("#file").click());
 $("#drop").addEventListener("dragover", (e) => { e.preventDefault(); $("#drop").classList.add("over"); });
@@ -132,17 +337,21 @@ const rgbDist2 = (a, b) => {
 };
 const mergeDist = () => Number($('#trace-form [name="merge_distance"]').value) || 40;
 
+function raster(img) {
+  const w = img.naturalWidth || 1000, h = img.naturalHeight || 1000;
+  const scale = Math.min(1, 4000 / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.round(w * scale);
+  c.height = Math.round(h * scale);
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return { canvas: c, ctx };
+}
+
 function loadPicker(src) {
   const img = new Image();
   img.onload = () => {
-    const scale = Math.min(1, 4000 / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement("canvas");
-    c.width = Math.round(img.naturalWidth * scale);
-    c.height = Math.round(img.naturalHeight * scale);
-    const ctx = c.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    pickState.canvas = c;
-    pickState.ctx = ctx;
+    Object.assign(pickState, raster(img));
     $("#picker-img").src = src;
     $("#picker-block").hidden = false;
     renderPicks();
@@ -150,36 +359,50 @@ function loadPicker(src) {
   img.src = src;
 }
 
-function sampleAt(e) {
-  if (!pickState.ctx) return null;
-  const rect = $("#picker-img").getBoundingClientRect();
+const keepPick = { canvas: null, ctx: null, src: "" };
+
+// the build picker samples the traced SVG so only colours that made it into the trace can be picked
+function loadKeepPicker(src) {
+  if (keepPick.src === src) return;
+  keepPick.src = src;
+  const img = new Image();
+  img.onload = () => {
+    if (keepPick.src !== src) return;
+    Object.assign(keepPick, raster(img));
+    $("#keep-img").src = src;
+  };
+  img.src = src;
+}
+
+function sampleAt(e, imgEl = $("#picker-img"), state = pickState) {
+  if (!state.ctx) return null;
+  const rect = imgEl.getBoundingClientRect();
   const fx = (e.clientX - rect.left) / rect.width;
   const fy = (e.clientY - rect.top) / rect.height;
   if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) return null;
-  const x = Math.min(pickState.canvas.width - 1, Math.floor(fx * pickState.canvas.width));
-  const y = Math.min(pickState.canvas.height - 1, Math.floor(fy * pickState.canvas.height));
-  const d = pickState.ctx.getImageData(x, y, 1, 1).data;
+  const x = Math.min(state.canvas.width - 1, Math.floor(fx * state.canvas.width));
+  const y = Math.min(state.canvas.height - 1, Math.floor(fy * state.canvas.height));
+  const d = state.ctx.getImageData(x, y, 1, 1).data;
   const hex = "#" + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join("");
   return { x, y, a: d[3], hex };
 }
 
-function drawLoupe(e) {
-  const s = sampleAt(e);
-  const loupe = $("#loupe");
+function drawLoupe(e, imgEl = $("#picker-img"), loupe = $("#loupe"), hexEl = $("#loupe-hex"), state = pickState) {
+  const s = sampleAt(e, imgEl, state);
   if (!s) { loupe.hidden = true; return; }
-  const canvas = $("#loupe-canvas");
+  const canvas = loupe.querySelector("canvas");
   const ctx = canvas.getContext("2d");
   const Z = canvas.width / 13;  // 13 source pixels across the lens
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(pickState.canvas, s.x - 6.5, s.y - 6.5, 13, 13, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(state.canvas, s.x - 6.5, s.y - 6.5, 13, 13, 0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = "rgba(0,0,0,.8)";
   ctx.lineWidth = 1;
   ctx.strokeRect(canvas.width / 2 - Z / 2, canvas.height / 2 - Z / 2, Z, Z);
-  $("#loupe-hex").textContent = s.a < 128 ? "transparent" : s.hex;
-  const box = $("#picker").getBoundingClientRect();
+  hexEl.textContent = s.a < 128 ? "transparent" : s.hex;
+  const box = loupe.parentElement.getBoundingClientRect();
   loupe.hidden = false;
   loupe.style.left = Math.max(0, Math.min(box.width - 136, e.clientX - box.left + 18)) + "px";
   loupe.style.top = Math.max(0, Math.min(box.height - 136, e.clientY - box.top + 18)) + "px";
@@ -199,6 +422,7 @@ function renderPicks() {
     rm.setAttribute("aria-label", "remove " + c);
     rm.addEventListener("click", () => {
       pickState.picked = pickState.picked.filter((p) => p !== c);
+      paletteManual = pickState.picked.length > 0;
       renderPicks();
     });
     chip.append(sw, code, rm);
@@ -206,28 +430,104 @@ function renderPicks() {
   }));
   $("#pick-empty").hidden = pickState.picked.length > 0;
   $("#pick-clear").hidden = pickState.picked.length === 0;
-  const picked = pickState.picked.length > 0;
+  const manual = pickState.picked.length > 0 && paletteManual;
   // trace.py reads these only when detecting the palette; explicit --palette bypasses them
   for (const name of ["max_colours", "min_share"]) {
-    const el = $('#trace-form [name="' + name + '"]');
-    if (picked && !el.disabled) {
-      el.dataset.value = el.value;
-      el.type = "text";
-      el.value = "not used — picked palette";
-      el.disabled = true;
-    } else if (!picked && el.disabled) {
-      el.disabled = false;
-      el.type = "number";
-      el.value = el.dataset.value || el.defaultValue;
-    }
+    $(`#trace-form [name="${name}"]`).disabled = manual;
   }
-  // empty = detect the palette; picked colours are sent as --palette
-  $('#trace-form [name="palette"]').value = pickState.picked.join(",");
+  // auto-detected colours show as chips but leave --palette empty so auto-detection still runs
+  $('#trace-form [name="palette"]').value = manual ? pickState.picked.join(",") : "";
 }
 
 $("#pick-clear").addEventListener("click", () => {
   pickState.picked = [];
+  paletteManual = false;
   renderPicks();
+});
+
+function renderKeep() {
+  const palette = (job && job.palette) || [];
+  $("#keep-block").hidden = palette.length === 0;
+  $("#keep-palette").replaceChildren(...palette.map((c) => {
+    const on = keepColours.includes(c);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip keep" + (on ? " selected" : "");
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.title = (on ? "stop printing " : "print ") + c + " in the multicolour job";
+    const sw = document.createElement("i");
+    sw.style.background = c;
+    const code = document.createElement("code");
+    code.textContent = c;
+    if (on) {
+      const tick = document.createElement("b");
+      tick.textContent = "✓";
+      b.append(sw, code, tick);
+    } else {
+      b.append(sw, code);
+    }
+    b.addEventListener("click", () => toggleKeep(c));
+    return b;
+  }));
+  $("#keep-empty").hidden = keepColours.length > 0;
+  $("#keep-clear").hidden = keepColours.length === 0;
+  $('#build-form [name="keep_colours"]').value = keepColours.join(",");
+  $('#build-form [name="print_colours"]').disabled = keepColours.length > 0;
+}
+
+function printerLimit() {
+  const v = $('#build-form [name="print_colours"]').value;
+  return v === "" ? null : Number(v);
+}
+
+function expectedBase() {
+  const form = $("#build-form");
+  const thick = Number(form.querySelector('[name="base_thickness"]').value || 0);
+  const bc = (form.querySelector('[name="base_colour"]').value || "auto").trim().toLowerCase();
+  if (bc === "none" || !(thick > 0)) return null;
+  if (bc !== "auto") return bc;
+  const pal = (job && job.palette) || [];
+  if (!pal.length) return null;
+  return pal.reduce((best, c) => hexLum(c) < hexLum(best) ? c : best, pal[0]);
+}
+
+function printedCount(list) {
+  const base = expectedBase();
+  return list.length + (base && !list.includes(base) ? 1 : 0);
+}
+
+function keepExceeds(list) {
+  const limit = printerLimit();
+  return limit != null && printedCount(list) > limit ? limit : null;
+}
+
+function toggleKeep(c) {
+  if (!keepColours.includes(c)) {
+    const next = [...keepColours, c];
+    const limit = keepExceeds(next);
+    if (limit != null) {
+      return toast(`Printer colours is set to ${limit} — printing ${c} would need ${printedCount(next)} colours including the base. Raise Printer colours or pick fewer.`);
+    }
+    keepColours = next;
+  } else {
+    keepColours = keepColours.filter((p) => p !== c);
+  }
+  piecesStale = true;
+  $("#pieces").hidden = true;
+  renderKeep();
+}
+
+$("#keep-clear").addEventListener("click", () => { keepColours = []; renderKeep(); });
+$("#keep-picker").addEventListener("mousemove", (e) => drawLoupe(e, $("#keep-img"), $("#keep-loupe"), $("#keep-loupe-hex"), keepPick));
+$("#keep-picker").addEventListener("mouseleave", () => { $("#keep-loupe").hidden = true; });
+$("#keep-picker").addEventListener("click", (e) => {
+  const s = sampleAt(e, $("#keep-img"), keepPick);
+  if (!s) return;
+  if (s.a < 128) return toast("that pixel is transparent");
+  const palette = (job && job.palette) || [];
+  if (!palette.length) return toast("trace the image first");
+  const nearest = palette.reduce((best, c) => rgbDist2(c, s.hex) < rgbDist2(best, s.hex) ? c : best, palette[0]);
+  if (!keepColours.includes(nearest)) toggleKeep(nearest);
 });
 
 function addPick(hex) {
@@ -237,6 +537,7 @@ function addPick(hex) {
     toast(`${hex} merges into ${near} (within merge distance ${mergeDist()})`);
     return;
   }
+  paletteManual = true;
   pickState.picked.push(hex);
   renderPicks();
 }
@@ -255,6 +556,7 @@ $('#trace-form [name="merge_distance"]').addEventListener("input", () => {
   for (const c of pickState.picked) if (!kept.some((p) => rgbDist2(p, c) <= d2)) kept.push(c);
   if (kept.length !== pickState.picked.length) {
     pickState.picked = kept;
+    paletteManual = kept.length > 0;
     renderPicks();
   }
 });
@@ -272,6 +574,7 @@ function formValues(form) {
 
 async function run(step, body) {
   if (!job || job.state === "running") return;
+  if (step !== "verify") body._form = formValues(step === "trace" ? $("#trace-form") : $("#build-form"));
   setRunning(true);
   setStatus("running", step + " running…");
   versions[step]++;
@@ -308,7 +611,13 @@ function poll() {
         running = false;
         setRunning(false);
         if (j.state === "done") {
+          if (j.step === "trace") {
+            paletteManual = ($('#trace-form [name="palette"]').value || "").trim() !== "";
+            pickState.picked = [...(j.palette || [])];
+            renderPicks();
+          }
           setStatus("done", j.step[0].toUpperCase() + j.step.slice(1) + " complete");
+          refreshProjects();
         } else {
           setStatus("error", "Error");
           $("#log-box").open = true;
@@ -334,6 +643,12 @@ $("#build-form").addEventListener("submit", (e) => {
     v.print_colours = String(job.palette.length);  // blank = every traced colour prints
   }
   const body = {};
+  if (v.keep_colours) {
+    const limit = keepExceeds(keepColours);
+    if (limit != null) {
+      return toast(`Printer colours is set to ${limit} — ${printedCount(keepColours)} colours are picked including the base. Raise Printer colours or pick fewer.`);
+    }
+  }
   if (v.size_value) body[v.size_mode || "height"] = v.size_value;
   delete v.size_mode;
   delete v.size_value;
@@ -346,18 +661,56 @@ $("#build-form").addEventListener("submit", (e) => {
 $("#check-run").addEventListener("click", () => {
   const v = formValues($("#build-form"));
   piecesStale = false;
-  run("check", { [v.size_mode]: v.size_value, base_colour: v.base_colour,
-    base_thickness: v.base_thickness, min_piece: v.min_piece });
+  const body = { [v.size_mode]: v.size_value, base_colour: v.base_colour,
+    base_thickness: v.base_thickness, min_piece: v.min_piece };
+  if (v.mode !== "single") {
+    if (v.keep_colours) body.keep_colours = v.keep_colours;
+    else body.print_colours = v.print_colours || String((job && job.palette || []).length || 1);
+  }
+  run("check", body);
 });
-$('#build-form [name="mode"]').addEventListener("change", (e) => {
-  const single = e.target.value === "single";
-  $("#single-opts").hidden = $("#single-opts").disabled = !single;
-  $("#multi-opts").hidden = $("#multi-opts").disabled = single;
+$('#build-form [name="mode"]').addEventListener("change", () => {
+  syncBuildMode();
   render();
 });
+async function renameProject(raw) {
+  if (!job) return;
+  const name = (raw || "").trim();
+  if (!name || name === job.name) {
+    $("#project-name").value = job.name || "";
+    $("#out-name").value = job.name || "";
+    return;
+  }
+  try {
+    const r = await fetch(withToken(`/api/jobs/${job.id}/name`), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    job.name = j.name;
+    $("#project-name").value = j.name;
+    $("#out-name").value = j.name;
+    setZipDownload();
+    refreshProjects();
+  } catch (e) {
+    toast(e.message);
+    $("#project-name").value = job.name || "";
+    $("#out-name").value = job.name || "";
+  }
+}
+function setZipDownload() {
+  if (!job) return;
+  $("#zip-link").download = (job.name || "chromaplate") + ".zip";
+}
+$("#project-name").addEventListener("change", (e) => renameProject(e.target.value));
+$("#project-name").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") e.target.blur();
+  if (e.key === "Escape") { e.target.value = job ? job.name || "" : ""; e.target.blur(); }
+});
+$("#out-name").addEventListener("change", (e) => renameProject(e.target.value));
 // a check result only describes the values it was run with
 $("#build-form").addEventListener("input", (e) => {
-  if (["size_mode", "size_value", "base_colour", "base_thickness", "min_piece"].includes(e.target.name)) {
+  if (["size_mode", "size_value", "base_colour", "base_thickness", "min_piece", "mode", "print_colours"].includes(e.target.name)) {
     piecesStale = true;
     render();
   }
@@ -375,7 +728,7 @@ function resetResults() {
   $("#parts-wrap").hidden = true;
   $("#parts").querySelector("tbody").replaceChildren();
   $("#build-meta").textContent = "";
-  $("#zip-link").hidden = true;
+  $("#download-row").hidden = true;
   $("#preview-card").hidden = true;
   $("#viewer-card").hidden = true;
   $("#pieces").hidden = true;
@@ -405,6 +758,7 @@ function render() {
   if (art.traced) {
     const src = withToken(art.traced) + "?v=" + versions.trace;
     if ($("#traced-img").getAttribute("src") !== src) $("#traced-img").src = src;
+    loadKeepPicker(src);
     $("#trace-preview").hidden = false;
   }
   $("#palette-chips").replaceChildren(...(job.palette || []).map((c) => {
@@ -418,7 +772,11 @@ function render() {
     return chip;
   }));
   $("#trace-meta").textContent = job.islands ? `${job.islands} islands` : "";
-  $("#build-palette").textContent = (job.palette || []).length ? "Traced colours: " + job.palette.join("  ") : "";
+  const palette = job.palette || [];
+  if (palette.length) keepColours = keepColours.filter((c) => palette.includes(c));
+  syncPrintColours();
+  renderBase();
+  renderKeep();
   $("#trace-next").hidden = !art.traced;
   $("#build-next").hidden = !job.manifest;
   if (art.raw) {
@@ -426,7 +784,7 @@ function render() {
     $("#raw-link").hidden = false;
   }
 
-  const pieces = !$("#single-opts").hidden && !piecesStale && job.pieces;
+  const pieces = !piecesStale && job.pieces;
   $("#pieces").hidden = !pieces;
   if (pieces) {
     $("#pieces-meta").textContent = `${pieces.flagged} of ${pieces.total} pieces to glue are too small. ` +
@@ -450,7 +808,7 @@ function render() {
     $("#parts-wrap").hidden = true;
     $("#parts").querySelector("tbody").replaceChildren();
     $("#build-meta").textContent = "";
-    $("#zip-link").hidden = true;
+    $("#download-row").hidden = true;
     $("#preview-card").hidden = true;
     $("#viewer-card").hidden = true;
   }
@@ -519,8 +877,10 @@ function renderBuild(art) {
   }));
   $("#parts-wrap").hidden = false;
   if (art.zip) {
+    $("#out-name").value = job.name || "";
+    setZipDownload();
     $("#zip-link").href = withToken(art.zip);
-    $("#zip-link").hidden = false;
+    $("#download-row").hidden = false;
   }
   loadViewer(versions.build).catch(() => {});
 }
@@ -547,7 +907,7 @@ async function loadViewer(version) {
   const man = job.manifest;
   if (!man) return;
   const id = job.id;
-  const posChunks = [], colChunks = [];
+  const posChunks = [], colChunks = [], parts = [];
   let total = 0;
   for (const p of man.parts) {
     const r = await fetch(withToken(`/api/jobs/${id}/files/build/${encodeURIComponent(p.file)}`));
@@ -566,6 +926,7 @@ async function loadViewer(version) {
     }
     posChunks.push(t);
     colChunks.push(col);
+    parts.push({ name: p.name, hex: p.hex, glued: !!p.glued, vStart: total / 3, vCount: t.length / 3, visible: true });
     total += t.length;
     if (job.id !== id || versions.build !== version) return; // a newer build replaced this one
   }
@@ -593,10 +954,44 @@ async function loadViewer(version) {
   if (!initViewerGl()) return viewerFallback();
   uploadAttribute("pos", pos, viewerGl.gl.FLOAT, false);
   uploadAttribute("col", col, viewerGl.gl.UNSIGNED_BYTE, true);
-  viewerData = { count: total / 3, radius };
+  viewerData = { count: total / 3, radius, parts, lifted: false, lift: radius * 0.5 };
   $("#viewer-card").hidden = false;
+  renderViewerControls();
   drawViewer();
 }
+
+function renderViewerControls() {
+  const box = $("#viewer-controls");
+  if (!viewerData) { box.hidden = true; return; }
+  const lift = $("#viewer-lift");
+  lift.hidden = !viewerData.parts.some((p) => p.glued);
+  lift.textContent = viewerData.lifted ? "Drop glue-on parts back" : "Lift glue-on parts";
+  $("#viewer-parts").replaceChildren(...viewerData.parts.map((p) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip keep" + (p.visible ? " selected" : "");
+    b.title = (p.visible ? "hide " : "show ") + p.name;
+    const sw = document.createElement("i");
+    sw.style.background = p.hex;
+    const code = document.createElement("code");
+    code.textContent = p.name + (p.glued ? " · glue-on" : "");
+    b.append(sw, code);
+    b.addEventListener("click", () => {
+      p.visible = !p.visible;
+      renderViewerControls();
+      drawViewer();
+    });
+    return b;
+  }));
+  box.hidden = false;
+}
+
+$("#viewer-lift").addEventListener("click", () => {
+  if (!viewerData) return;
+  viewerData.lifted = !viewerData.lifted;
+  renderViewerControls();
+  drawViewer();
+});
 
 function viewerFallback() {
   viewerData = null;
@@ -614,12 +1009,14 @@ function initViewerGl() {
       attribute vec3 pos, col;
       uniform vec4 rot;
       uniform vec3 scale;
+      uniform float zOff;
       varying vec3 shade;
       void main() {
         float rx = rot.x * pos.x - rot.y * pos.y;
         float ry = rot.y * pos.x + rot.x * pos.y;
-        gl_Position = vec4(rx * scale.x, (rot.z * ry + rot.w * pos.z) * scale.y,
-                           (rot.w * ry - rot.z * pos.z) * scale.z, 1.0);
+        float pz = pos.z + zOff;
+        gl_Position = vec4(rx * scale.x, (rot.z * ry + rot.w * pz) * scale.y,
+                           (rot.w * ry - rot.z * pz) * scale.z, 1.0);
         shade = col;
       }`],
     [gl.FRAGMENT_SHADER, `
@@ -660,14 +1057,19 @@ function drawViewer() {
     canvas.height = Math.round(H * dpr);
   }
   const { gl, program } = viewerGl;
-  const { count, radius } = viewerData;
+  const { parts, radius, lifted, lift } = viewerData;
   const { yaw, pitch, zoom } = viewerCam;
   const scale = Math.min(W, H) * 0.44 * zoom / radius;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.uniform4f(gl.getUniformLocation(program, "rot"), Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch));
   gl.uniform3f(gl.getUniformLocation(program, "scale"), 2 * scale / W, 2 * scale / H, 0.5 / radius);
+  const zOff = gl.getUniformLocation(program, "zOff");
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.drawArrays(gl.TRIANGLES, 0, count);
+  for (const p of parts) {
+    if (!p.visible) continue;
+    gl.uniform1f(zOff, lifted && p.glued ? lift : 0);
+    gl.drawArrays(gl.TRIANGLES, p.vStart, p.vCount);
+  }
 }
 
 function scheduleDraw() {

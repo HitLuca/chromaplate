@@ -41,20 +41,35 @@ uv run scripts/web.py                              # http://127.0.0.1:8000
 uv run scripts/web.py --host 0.0.0.0 --port 8000   # reachable from other machines, e.g. a NAS
 ```
 
+The UI follows the system **light/dark theme** and opens on a **start page**: pick **New project** to upload, or **Continue a project** to reopen a saved job from `out/web/`. Clicking the Chromaplate title always returns to the start page.
+
+<p align="center">
+  <img src="docs/web_start.png" width="49%" alt="Start page, light theme">
+  <img src="docs/web_start_dark.png" width="49%" alt="Start page, dark theme">
+</p>
+
+*The start page in light and dark mode.*
+
 Upload an image, then run **Trace → Build → Verify**:
 
-- **Trace** shows the cleaned SVG and the palette; hover the input for a magnified loupe and click to pick exact colours (empty palette = auto-detect).
-- **Build** asks for the print type. *Multi-colour printer* can cap how many colours print in one job (e.g. the printer's filament slots); the extra colours are shrunk by the edge offset and glued on later. The parts table's Print column and the `multicolour-…` / `glued-…` STL names (kept together in the zip) show which is which. *Single colour, glued together* adds the edge offset and a check that marks pieces too small to glue and shows the artwork with them merged into their neighbours.
-- **Build** also lists the STL parts from `manifest.json` with download links and a zip, renders an angled 3D picture, and offers an interactive view (drag to rotate, scroll to zoom; needs a browser with WebGL).
+- **Trace** shows the cleaned SVG and the palette; hover the input for a magnified loupe and click to pick exact colours. The auto-detected colours are pre-filled as removable chips in the picker, and the **Detail preset** slider (Fast / Balanced / Detailed) sets upscale, denoise, flat tolerance, speckle and corner together, highlighting the fields it changes. Tuning options are dropdowns of sensible values; every field has a `?` tooltip.
+- **Build** asks for the print type. *Multi-colour printer* can cap how many colours print in one job (**Printer colours**), and you can click colours in the traced image or the swatch list to print full size — the rest are shrunk by the edge offset and glued on later. Picking more colours than the printer limit allows is refused with a warning. *Single colour, glued together* prints one colour plus the base. **Check small pieces** works in both modes (in multicolour mode only glue-on colours are flagged), marks pieces too small to glue and shows the artwork with them merged.
+- **Base colour** is chosen from swatch chips: auto (darkest colour), none, or any traced colour.
+- **Build** lists the STL parts from `manifest.json` with download links and a zip (named after the upload; rename under **Download name** or the **Project** chip in the top bar), renders an angled 3D picture, and offers an interactive viewer (drag to rotate, scroll to zoom; needs WebGL) with a **Lift glue-on parts** button and per-colour visibility toggles.
 - **Verify** shows the `verify.png` raster comparison and the pass/fail checks.
+- **Projects** are saved under `out/web/<id>/`. The current job and step are kept in the URL, so refreshing the page restores the project and panel; the top bar shows the project name, click it to rename.
 
 ![The Trace step: detected palette, cleaned SVG preview and every script option](docs/web_trace.png)
 
-*The Trace step — palette detected automatically, cleaned SVG previewed, every `trace.py` option a form field.*
+*The Trace step — auto-detected palette chips, cleaned SVG preview, detail preset slider and every `trace.py` option a form field.*
 
 ![The Build step: parts table with per-colour STL downloads and an angled 3D preview](docs/web_build.png)
 
-*The Build step — one STL per colour with download links and a zip, plus an angled render (and an interactive viewer below).*
+*The Build step — swatch pickers for base and multicolour colours, small-piece check, parts table with STL links and a zip, plus an angled render and the interactive viewer with glue-on lift and per-colour toggles.*
+
+![The Build step in dark mode](docs/web_build_dark.png)
+
+*The same Build step in dark mode.*
 
 Each job gets its own folder under `out/web/<id>/` (gitignored). Steps run in the background with a full log; `--token SECRET` requires `?token=SECRET` on every API call.
 

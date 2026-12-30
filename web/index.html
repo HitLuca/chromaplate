@@ -1,224 +1,400 @@
 <!doctype html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chromaplate</title>
-<link rel="icon" type="image/png" href="/static/logo.png">
-<link rel="stylesheet" href="/static/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chromaplate</title>
+  <link rel="icon" type="image/png" href="/static/logo.png">
+  <link rel="stylesheet" href="/static/style.css">
 </head>
+
 <body>
-<header>
-  <div class="brand">
-    <img class="logo" src="/static/logo.png" alt="" width="34" height="34">
-    <div>
-      <h1>Chromaplate</h1>
-      <p>flat artwork → multi-colour 3D-print plates</p>
-    </div>
-  </div>
-  <span id="status" class="badge idle">Ready</span>
-</header>
-
-<main>
-  <nav class="steps" id="steps">
-    <button type="button" class="step active" data-panel="upload"><b>1</b> Upload</button>
-    <button type="button" class="step" data-panel="trace" disabled><b>2</b> Trace</button>
-    <button type="button" class="step" data-panel="build" disabled><b>3</b> Build</button>
-    <button type="button" class="step" data-panel="verify" disabled><b>4</b> Verify</button>
-  </nav>
-
-  <section class="panel active" id="panel-upload">
-    <div class="drop" id="drop">
-      <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp" hidden>
-      <div class="drop-icon">+</div>
-      <p><strong>Drop an image</strong> or click to choose</p>
-      <p class="hint">Transparent PNG works best; JPEG with a plain background is fine too.</p>
-    </div>
-    <figure class="preview" id="input-preview" hidden>
-      <img id="input-img" alt="uploaded artwork">
-      <figcaption id="input-name"></figcaption>
-    </figure>
-  </section>
-
-  <section class="panel" id="panel-trace">
-    <div class="split">
-      <form class="card options" id="trace-form">
-        <h2>Trace options</h2>
-        <div class="picker-block" id="picker-block" hidden>
-          <p class="hint">Hover the image to zoom in, click to add the colour under the cursor.</p>
-          <div class="picker" id="picker">
-            <img id="picker-img" alt="uploaded artwork">
-            <div class="loupe" id="loupe" hidden>
-              <canvas id="loupe-canvas" width="132" height="132"></canvas>
-              <span id="loupe-hex"></span>
-            </div>
-          </div>
-          <div class="chips pick-chips" id="pick-chips"></div>
-          <button type="button" class="clear-picks" id="pick-clear" hidden>Clear all</button>
-          <p class="hint" id="pick-empty">No picked colours — the palette is detected automatically.</p>
-        </div>
-        <label class="wide">Palette <button type="button" class="tip" data-tip="Colours to trace, as comma-separated #rrggbb. Leave blank to detect them automatically, or click colours in the image above.">?</button>
-          <input name="palette" placeholder="detected — or click colours in the image">
-        </label>
-        <div class="preset">
-          <label for="detail-preset">Detail preset <button type="button" class="tip" data-tip="Sets upscale, denoise, flat tolerance, speckle and corner defaults. Moving the slider overwrites those fields; edit any of them afterwards to go custom.">?</button>
-            <span class="preset-name" id="detail-name">Detailed</span>
-          </label>
-          <input type="range" id="detail-preset" min="0" max="2" step="1" value="2" aria-label="Trace detail preset">
-          <div class="preset-stops"><span>Fast</span><span>Balanced</span><span>Detailed</span></div>
-          <p class="hint">Fast traces at 1500 px; Detailed at 3000 px for smoother borders and thinner lines.</p>
-        </div>
-        <div class="grid">
-          <label>Max colours <button type="button" class="tip" data-tip="Most colours the automatic palette may detect. Extra candidate colours are first merged or dropped below the minimum share.">?</button>
-            <input name="max_colours" type="number" min="1" max="256" value="12"></label>
-          <label>Merge distance <button type="button" class="tip" data-tip="Two detected colours closer than this RGB distance (0-442) count as one colour.">?</button>
-            <input name="merge_distance" type="number" step="any" value="40"></label>
-          <label>Background <button type="button" class="tip" data-tip="What becomes transparent: auto = real transparency if present, otherwise the colour touching the image border; none = keep everything; or a #rrggbb colour.">?</button>
-            <input name="background" value="auto" placeholder="auto | none | #rrggbb"></label>
-          <label>BG tolerance <button type="button" class="tip" data-tip="How far a pixel may differ per channel (0-255) from the background colour and still count as background.">?</button>
-            <input name="bg_tolerance" type="number" min="0" max="255" value="30"></label>
-          <label>Upscale to (px) <button type="button" class="tip" data-tip="Upscale so the longest side is at least this many pixels before tracing. Higher values (for example 3000) preserve thin lines and smooth pixel-stepped borders; 0 = no upscaling.">?</button>
-            <input name="upscale_to" type="number" min="0" value="3000"></label>
-          <label>Denoise (odd) <button type="button" class="tip" data-tip="Median filter size applied before tracing. 3 removes JPEG noise; 0 = off; 5 or more can erase thin lines and small details.">?</button>
-            <input name="denoise" type="number" min="0" max="31" value="3"></label>
-          <label>Flat tolerance <button type="button" class="tip" data-tip="Maximum per-channel variation (0-255) in a 3x3 block for a pixel to count as flat. Edge pixels take the colour of the nearest flat pixel; changing this much can erase thin black outlines.">?</button>
-            <input name="flat_tolerance" type="number" min="0" max="255" value="16"></label>
-          <label>Speckle <button type="button" class="tip" data-tip="Drop traced shapes smaller than this many source pixels.">?</button>
-            <input name="speckle" type="number" step="any" min="0" value="2"></label>
-          <label>Corner threshold <button type="button" class="tip" data-tip="vtracer corner sensitivity (0-180). Lower = sharper, more corners; higher = smoother, rounder corners.">?</button>
-            <input name="corner" type="number" min="0" max="180" value="50"></label>
-        </div>
-        <label class="wide">Min colour share <button type="button" class="tip" data-tip="A colour must cover at least this share of the artwork to be detected. Lower it to keep small accent colours.">?</button>
-          <input name="min_share" type="number" step="any" min="0" max="1" value="0.001">
-          <span class="hint">0.001 = 0.1% of the artwork; lower it to keep small colours from detailed art</span>
-        </label>
-        <label class="check"><input type="checkbox" name="keep_raw"> keep raw vtracer SVG <button type="button" class="tip" data-tip="Also keep the intermediate stacked SVG from vtracer, before cleanup, as traced.raw.svg.">?</button></label>
-        <button class="run" type="submit">Run trace</button>
-      </form>
-      <div class="card result">
-        <h2>Cleaned SVG</h2>
-        <div class="chips" id="palette-chips"></div>
-        <p class="meta" id="trace-meta"></p>
-        <div class="compare" id="trace-preview" hidden><img id="traced-img" alt="cleaned SVG preview"></div>
-        <a id="raw-link" class="link" hidden download>raw vtracer SVG</a>
-        <button type="button" class="next" id="trace-next" hidden>Continue to Build →</button>
+  <header>
+    <div class="brand">
+      <img class="logo" src="/static/logo.png" alt="" width="34" height="34">
+      <div>
+        <h1><a href="/" class="home">Chromaplate</a></h1>
+        <p>flat artwork → multi-colour 3D-print plates</p>
       </div>
     </div>
-  </section>
+    <div class="topbar-right">
+      <label class="project-chip" id="project-bar" hidden>
+        <span>Project</span>
+        <input id="project-name" maxlength="80" aria-label="Project name" title="Click to rename the project">
+      </label>
+      <span id="status" class="badge idle">Ready</span>
+    </div>
+  </header>
 
-  <section class="panel" id="panel-build">
-    <div class="split">
-      <form class="card options" id="build-form">
-        <h2>Build options</h2>
-        <label class="wide">Print type <button type="button" class="tip" data-tip="Multi-colour prints the chosen colours in one job. Single colour prints one colour plus the base and finds pieces too small to glue separately.">?</button>
-          <select name="mode">
-            <option value="multi">Multi-colour printer</option>
-            <option value="single">Single colour, glued together</option>
-          </select>
-        </label>
-        <label class="wide">Physical size <button type="button" class="tip" data-tip="Printed size in millimetres. The other side follows the artwork aspect ratio; height defaults to 200 mm.">?</button>
-          <span class="row">
-            <select name="size_mode">
-              <option value="height">Height (mm)</option>
-              <option value="width">Width (mm)</option>
-            </select>
-            <input name="size_value" type="number" step="any" min="1" value="200">
-          </span>
-        </label>
-        <div class="grid">
-          <label>Colour height <button type="button" class="tip" data-tip="Thickness of the coloured layer above the base, in mm.">?</button>
-            <input name="colour_height" type="number" step="any" value="0.6"></label>
-          <label>Base thickness <button type="button" class="tip" data-tip="Thickness of the base plate under the printed elements, in mm. 0 = no base.">?</button>
-            <input name="base_thickness" type="number" step="any" value="0.6"></label>
-          <label>Base colour <button type="button" class="tip" data-tip="Colour printed together with the base plate: auto = darkest colour, none = no base, or a #rrggbb colour.">?</button>
-            <input name="base_colour" value="auto" placeholder="auto | none | #rrggbb"></label>
-          <label>Close (mm) <button type="button" class="tip" data-tip="Grow-then-shrink repair that heals corner-to-corner touches so meshes stay closed. 0.01 mm is the default.">?</button>
-            <input name="close" type="number" step="any" value="0.01"></label>
-        </div>
-        <fieldset id="multi-opts">
-          <div class="grid">
-            <label>Printer colours <button type="button" class="tip" data-tip="How many colours the printer prints in one job, the base colour included. Extra colours are shrunk by the edge offset and glued on later; blank = every traced colour prints full size.">?</button>
-              <input name="print_colours" type="number" min="1" placeholder="all"></label>
-            <label>Edge offset (mm) <button type="button" class="tip" data-tip="Clearance for colours glued on later, in mm. Glue-on parts shrink; kept colours and the base stay full size. Keep it below the thinnest detail you want to keep.">?</button>
-              <input name="offset" type="number" step="any" min="0" value="0.2"></label>
+  <main>
+    <section class="card start" id="start">
+      <h2>Start a project</h2>
+      <div class="start-actions">
+        <button type="button" class="run" id="start-new">New project</button>
+        <button type="button" class="run" id="start-continue">Continue a project</button>
+      </div>
+      <section class="projects" id="projects" hidden>
+        <h2>Past projects</h2>
+        <ul class="project-list" id="project-list"></ul>
+      </section>
+    </section>
+
+    <nav class="steps" id="steps" hidden>
+      <button type="button" class="step active" data-panel="upload"><b>1</b> Upload</button>
+      <button type="button" class="step" data-panel="trace" disabled><b>2</b> Trace</button>
+      <button type="button" class="step" data-panel="build" disabled><b>3</b> Build</button>
+      <button type="button" class="step" data-panel="verify" disabled><b>4</b> Verify</button>
+    </nav>
+
+    <section class="panel" id="panel-upload">
+      <div class="drop" id="drop">
+        <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp" hidden>
+        <div class="drop-icon">+</div>
+        <p><strong>Drop an image</strong> or click to choose</p>
+        <p class="hint">Transparent PNG works best; JPEG with a plain background is fine too.</p>
+      </div>
+      <figure class="preview" id="input-preview" hidden>
+        <img id="input-img" alt="uploaded artwork">
+        <figcaption id="input-name"></figcaption>
+      </figure>
+    </section>
+
+    <section class="panel" id="panel-trace">
+      <div class="split">
+        <form class="card options" id="trace-form">
+          <h2>Trace options</h2>
+          <div class="picker-block" id="picker-block" hidden>
+            <p class="hint">Hover the image to zoom in, click to add the colour under the cursor.</p>
+            <div class="picker" id="picker">
+              <img id="picker-img" alt="uploaded artwork">
+              <div class="loupe" id="loupe" hidden>
+                <canvas id="loupe-canvas" width="132" height="132"></canvas>
+                <span id="loupe-hex"></span>
+              </div>
+            </div>
+            <div class="chips pick-chips" id="pick-chips"></div>
+            <button type="button" class="clear-picks" id="pick-clear" hidden>Clear all</button>
+            <p class="hint" id="pick-empty">No picked colours — the palette is detected automatically.</p>
           </div>
-          <label class="wide">Print these full size (optional) <button type="button" class="tip" data-tip="Comma-separated #rrggbb colours to print full size instead of the N largest. Everything else gets the edge offset and is glued on later.">?</button>
-            <input name="keep_colours" placeholder="top N colours — or #rrggbb,#rrggbb">
+          <label class="wide">Palette <button type="button" class="tip"
+              data-tip="Colours to trace, as comma-separated #rrggbb. Leave blank to detect them automatically, or click colours in the image above.">?</button>
+            <input name="palette" placeholder="detected — or click colours in the image">
           </label>
-          <p class="hint" id="build-palette"></p>
-          <p class="hint">Colours beyond the printer's slots are shrunk by the edge offset and glued on later.</p>
-        </fieldset>
-        <fieldset id="single-opts" hidden disabled>
+          <div class="preset">
+            <label for="detail-preset">Detail preset <button type="button" class="tip"
+                data-tip="Sets upscale, denoise, flat tolerance, speckle and corner defaults. Moving the slider overwrites those fields; edit any of them afterwards to go custom.">?</button>
+              <span class="preset-name" id="detail-name">Detailed</span>
+            </label>
+            <input type="range" id="detail-preset" min="0" max="2" step="1" value="2" aria-label="Trace detail preset">
+            <div class="preset-stops"><span>Fast</span><span>Balanced</span><span>Detailed</span></div>
+            <p class="hint">Fast traces at 1500 px; Detailed at 3000 px for smoother borders and thinner lines.</p>
+          </div>
           <div class="grid">
-            <label>Edge offset (mm) <button type="button" class="tip" data-tip="Total clearance for pieces printed separately and glued on, in mm. Bare outer edges and the base stay full size.">?</button>
-              <input name="offset" type="number" step="any" min="0" value="0.2"></label>
-            <label>Smallest piece (mm) <button type="button" class="tip" data-tip="Pieces whose widest spot is under this size at the printed scale are flagged as too small to glue. Lower it to keep thin details such as outlines or small highlights.">?</button>
-              <input name="min_piece" type="number" step="any" min="0" value="2"></label>
+            <label>Max colours <button type="button" class="tip"
+                data-tip="Most colours the automatic palette may detect. Extra candidate colours are first merged or dropped below the minimum share.">?</button>
+              <select name="max_colours">
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="6">6</option>
+                <option value="8">8</option>
+                <option value="12" selected>12</option>
+                <option value="16">16</option>
+              </select></label>
+            <label>Merge distance <button type="button" class="tip"
+                data-tip="Two detected colours closer than this RGB distance (0-442) count as one colour.">?</button>
+              <select name="merge_distance">
+                <option value="0">0</option>
+                <option value="20">20</option>
+                <option value="40" selected>40</option>
+                <option value="60">60</option>
+                <option value="80">80</option>
+              </select></label>
+            <label>Background <button type="button" class="tip"
+                data-tip="What becomes transparent: auto = real transparency if present, otherwise the colour touching the image border; none = keep everything; or a #rrggbb colour.">?</button>
+              <input name="background" value="auto" placeholder="auto | none | #rrggbb"></label>
+            <label>BG tolerance <button type="button" class="tip"
+                data-tip="How far a pixel may differ per channel (0-255) from the background colour and still count as background.">?</button>
+              <select name="bg_tolerance">
+                <option value="10">10</option>
+                <option value="20">20</option>
+                <option value="30" selected>30</option>
+                <option value="50">50</option>
+                <option value="80">80</option>
+              </select></label>
+            <label>Upscale to (px) <button type="button" class="tip"
+                data-tip="Upscale so the longest side is at least this many pixels before tracing. Higher values (for example 3000) preserve thin lines and smooth pixel-stepped borders; 0 = no upscaling.">?</button>
+              <select name="upscale_to">
+                <option value="0">0 (off)</option>
+                <option value="1500">1500</option>
+                <option value="2000">2000</option>
+                <option value="3000" selected>3000</option>
+              </select></label>
+            <label>Denoise <button type="button" class="tip"
+                data-tip="Median filter size applied before tracing. 3 removes JPEG noise; 0 = off; 5 or more can erase thin lines and small details.">?</button>
+              <select name="denoise">
+                <option value="0">0 (off)</option>
+                <option value="1">1</option>
+                <option value="3" selected>3</option>
+                <option value="5">5</option>
+              </select></label>
+            <label>Flat tolerance <button type="button" class="tip"
+                data-tip="Maximum per-channel variation (0-255) in a 3x3 block for a pixel to count as flat. Edge pixels take the colour of the nearest flat pixel; changing this much can erase thin black outlines.">?</button>
+              <select name="flat_tolerance">
+                <option value="0">0</option>
+                <option value="8">8</option>
+                <option value="16" selected>16</option>
+                <option value="32">32</option>
+              </select></label>
+            <label>Speckle <button type="button" class="tip"
+                data-tip="Drop traced shapes smaller than this many source pixels.">?</button>
+              <select name="speckle">
+                <option value="0">0 (off)</option>
+                <option value="2" selected>2</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+              </select></label>
+            <label>Corner threshold <button type="button" class="tip"
+                data-tip="vtracer corner sensitivity (0-180). Lower = sharper, more corners; higher = smoother, rounder corners.">?</button>
+              <select name="corner">
+                <option value="30">30</option>
+                <option value="40">40</option>
+                <option value="50" selected>50</option>
+                <option value="60">60</option>
+                <option value="80">80</option>
+              </select></label>
+          </div>
+          <label class="wide">Min colour share <button type="button" class="tip"
+              data-tip="A colour must cover at least this share of the artwork to be detected. Lower it to keep small accent colours.">?</button>
+            <select name="min_share">
+              <option value="0">0 (keep every colour detected)</option>
+              <option value="0.001" selected>0.001 (0.1%)</option>
+              <option value="0.005">0.005 (0.5%)</option>
+              <option value="0.01">0.01 (1%)</option>
+              <option value="0.05">0.05 (5%)</option>
+            </select>
+            <span class="hint">0.001 = 0.1% of the artwork; lower it to keep small colours from detailed art</span>
+          </label>
+          <label class="check"><input type="checkbox" name="keep_raw"> keep raw SVG <button type="button" class="tip"
+              data-tip="Also keep the intermediate stacked SVG, before cleanup, as traced.raw.svg.">?</button></label>
+          <button class="run" type="submit">Run trace</button>
+        </form>
+        <div class="card result">
+          <h2>Cleaned SVG</h2>
+          <div class="chips" id="palette-chips"></div>
+          <p class="meta" id="trace-meta"></p>
+          <div class="compare" id="trace-preview" hidden><img id="traced-img" alt="cleaned SVG preview"></div>
+          <a id="raw-link" class="link" hidden download>raw vtracer SVG</a>
+          <button type="button" class="next" id="trace-next" hidden>Continue to Build →</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-build">
+      <div class="split">
+        <form class="card options" id="build-form">
+          <h2>Build options</h2>
+          <label class="wide">Print type <button type="button" class="tip"
+              data-tip="Multi-colour prints the chosen colours in one job. Single colour prints one colour plus the base and finds pieces too small to glue separately.">?</button>
+            <select name="mode">
+              <option value="multi">Multi-colour printer</option>
+              <option value="single">Single colour, glued together</option>
+            </select>
+          </label>
+          <label class="wide">Physical size <button type="button" class="tip"
+              data-tip="Printed size in millimetres. The other side follows the artwork aspect ratio; height defaults to 200 mm.">?</button>
+            <span class="row">
+              <select name="size_mode">
+                <option value="height">Height (mm)</option>
+                <option value="width">Width (mm)</option>
+              </select>
+              <input name="size_value" type="number" step="any" min="1" value="200">
+            </span>
+          </label>
+          <div class="grid">
+            <label>Colour height <button type="button" class="tip"
+                data-tip="Thickness of the coloured layer above the base, in mm.">?</button>
+              <select name="colour_height">
+                <option value="0.2">0.2 mm</option>
+                <option value="0.4">0.4 mm</option>
+                <option value="0.6" selected>0.6 mm</option>
+                <option value="0.8">0.8 mm</option>
+                <option value="1">1 mm</option>
+                <option value="1.2">1.2 mm</option>
+              </select></label>
+            <label>Base thickness <button type="button" class="tip"
+                data-tip="Thickness of the base plate under the printed elements, in mm. 0 = no base.">?</button>
+              <select name="base_thickness">
+                <option value="0">0 (no base)</option>
+                <option value="0.4">0.4 mm</option>
+                <option value="0.6" selected>0.6 mm</option>
+                <option value="0.8">0.8 mm</option>
+                <option value="1">1 mm</option>
+                <option value="1.2">1.2 mm</option>
+              </select></label>
+            <div class="wide-cell">
+              <label>Base colour <button type="button" class="tip"
+                  data-tip="Colour printed together with the base plate: auto = darkest traced colour, none = no base, or pick one of the traced colours.">?</button></label>
+              <div class="chips" id="base-colour-chips"></div>
+              <input type="hidden" name="base_colour" value="auto">
+            </div>
+            <label>Close (mm) <button type="button" class="tip"
+                data-tip="Grow-then-shrink repair that heals corner-to-corner touches so meshes stay closed. 0.01 mm is the default.">?</button>
+              <select name="close">
+                <option value="0">0 (off)</option>
+                <option value="0.01" selected>0.01</option>
+                <option value="0.02">0.02</option>
+                <option value="0.05">0.05</option>
+              </select></label>
+          </div>
+          <fieldset id="multi-opts">
+            <div class="grid">
+              <label>Printer colours <button type="button" class="tip"
+                  data-tip="How many colours the printer prints in one job, the base colour included. Extra colours are shrunk by the edge offset and glued on later; blank = every traced colour prints full size. It also caps how many colours you can pick below.">?</button>
+                <select name="print_colours">
+                  <option value="">all traced colours</option>
+                </select></label>
+              <label>Edge offset (mm) <button type="button" class="tip"
+                  data-tip="Clearance for colours glued on later, in mm. Glue-on parts shrink; kept colours and the base stay full size. Keep it below the thinnest detail you want to keep.">?</button>
+                <select name="offset">
+                  <option value="0">0 (off)</option>
+                  <option value="0.1">0.1 mm</option>
+                  <option value="0.2" selected>0.2 mm</option>
+                  <option value="0.3">0.3 mm</option>
+                  <option value="0.4">0.4 mm</option>
+                  <option value="0.5">0.5 mm</option>
+                </select></label>
+            </div>
+            <div class="picker-block" id="keep-block" hidden>
+              <label class="wide">Colours to print in the multicolour job <button type="button" class="tip"
+                  data-tip="Click colours in the image or in the list to print them full size in the multicolour job. Colours left out are shrunk by the edge offset and glued on separately. Leave all unselected to let Printer colours decide.">?</button></label>
+              <p class="hint">Hover the image to zoom in, click to pick the traced colour under the cursor.</p>
+              <div class="picker" id="keep-picker">
+                <img id="keep-img" alt="uploaded artwork">
+                <div class="loupe" id="keep-loupe" hidden>
+                  <canvas id="keep-loupe-canvas" width="132" height="132"></canvas>
+                  <span id="keep-loupe-hex"></span>
+                </div>
+              </div>
+              <p class="hint">Click a colour to print it full size here; the rest are glued on separately.</p>
+              <div class="chips keep-palette" id="keep-palette"></div>
+              <p class="hint" id="keep-empty">No colours chosen — Printer colours decides.</p>
+              <button type="button" class="clear-picks" id="keep-clear" hidden>Clear all</button>
+              <input type="hidden" name="keep_colours">
+            </div>
+            <p class="hint">Colours beyond the printer's slots are shrunk by the edge offset and glued on later.</p>
+          </fieldset>
+          <fieldset id="single-opts" hidden disabled>
+            <div class="grid">
+              <label>Edge offset (mm) <button type="button" class="tip"
+                  data-tip="Total clearance for pieces printed separately and glued on, in mm. Bare outer edges and the base stay full size.">?</button>
+                <select name="offset">
+                  <option value="0">0 (off)</option>
+                  <option value="0.1">0.1 mm</option>
+                  <option value="0.2" selected>0.2 mm</option>
+                  <option value="0.3">0.3 mm</option>
+                  <option value="0.4">0.4 mm</option>
+                  <option value="0.5">0.5 mm</option>
+                </select></label>
+            </div>
+          </fieldset>
+          <div class="grid">
+            <label>Smallest piece (mm) <button type="button" class="tip"
+                data-tip="Pieces whose widest spot is under this size at the printed scale are flagged as too small to glue. Lower it to keep thin details such as outlines or small highlights.">?</button>
+              <select name="min_piece">
+                <option value="1">1 mm</option>
+                <option value="1.5">1.5 mm</option>
+                <option value="2" selected>2 mm</option>
+                <option value="3">3 mm</option>
+                <option value="4">4 mm</option>
+                <option value="5">5 mm</option>
+              </select></label>
           </div>
           <button type="button" class="next run" id="check-run">Check small pieces</button>
-          <label class="check"><input type="checkbox" name="merge"> merge small pieces into their neighbours <button type="button" class="tip" data-tip="Recolour flagged pieces into the neighbour they share the longest border with before building. This can erase fine details, so leave it unticked to keep them.">?</button></label>
-        </fieldset>
-        <button class="run" type="submit">Build parts</button>
-      </form>
-      <div class="card result">
-        <div id="pieces" hidden>
-          <h2>Small pieces</h2>
-          <p class="meta" id="pieces-meta"></p>
-          <div class="pair">
-            <figure class="preview"><a id="flagged-link" target="_blank"><img id="flagged-img" alt="artwork with the small pieces marked"></a>
-              <figcaption>Too small, marked in magenta</figcaption></figure>
-            <figure class="preview"><a id="simplified-link" target="_blank"><img id="simplified-img" alt="artwork with the small pieces merged"></a>
-              <figcaption>With them merged</figcaption></figure>
+          <label class="check"><input type="checkbox" name="merge"> merge small pieces into their neighbours <button
+              type="button" class="tip"
+              data-tip="Recolour flagged pieces into the neighbour they share the longest border with before building. This can erase fine details, so leave it unticked to keep them.">?</button></label>
+          <button class="run" type="submit">Build parts</button>
+        </form>
+        <div class="card result">
+          <div id="pieces" hidden>
+            <h2>Small pieces</h2>
+            <p class="meta" id="pieces-meta"></p>
+            <div class="pair">
+              <figure class="preview"><a id="flagged-link" target="_blank"><img id="flagged-img"
+                    alt="artwork with the small pieces marked"></a>
+                <figcaption>Too small, marked in magenta</figcaption>
+              </figure>
+              <figure class="preview"><a id="simplified-link" target="_blank"><img id="simplified-img"
+                    alt="artwork with the small pieces merged"></a>
+                <figcaption>With them merged</figcaption>
+              </figure>
+            </div>
           </div>
+          <h2>Parts</h2>
+          <p class="meta" id="build-meta"></p>
+          <div class="table-wrap" id="parts-wrap" hidden>
+            <table id="parts">
+              <thead>
+                <tr>
+                  <th>Colour</th>
+                  <th>Print</th>
+                  <th>Area mm²</th>
+                  <th>Z range</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="download-row" id="download-row" hidden>
+            <label>Download name <input id="out-name" maxlength="80" placeholder="chromaplate"></label>
+            <a id="zip-link" class="link" download>Download all (zip)</a>
+          </div>
+          <figure class="preview" id="preview-card" hidden>
+            <img id="preview-img" alt="angled 3D preview">
+          </figure>
+          <button type="button" class="next" id="build-next" hidden>Continue to Verify →</button>
         </div>
-        <h2>Parts</h2>
-        <p class="meta" id="build-meta"></p>
-        <div class="table-wrap" id="parts-wrap" hidden>
-          <table id="parts">
-            <thead><tr><th>Colour</th><th>Print</th><th>Area mm²</th><th>Z range</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
+      </div>
+      <div class="card viewer-card" id="viewer-card" hidden>
+        <h2>Explore <span class="hint">drag to rotate · scroll to zoom</span></h2>
+        <div class="viewer-controls" id="viewer-controls" hidden>
+          <button type="button" class="next" id="viewer-lift">Lift glue-on parts</button>
+          <div class="chips" id="viewer-parts"></div>
         </div>
-        <a id="zip-link" class="link" hidden download>Download all (zip)</a>
-        <figure class="preview" id="preview-card" hidden>
-          <img id="preview-img" alt="angled 3D preview">
-        </figure>
-        <button type="button" class="next" id="build-next" hidden>Continue to Verify →</button>
+        <canvas id="viewer"></canvas>
       </div>
-    </div>
-    <div class="card viewer-card" id="viewer-card" hidden>
-      <h2>Explore <span class="hint">drag to rotate · scroll to zoom</span></h2>
-      <canvas id="viewer"></canvas>
-    </div>
-  </section>
+    </section>
 
-  <section class="panel" id="panel-verify">
-    <div class="split">
-      <div class="card options">
-        <h2>Verify</h2>
-        <p class="hint">Re-reads the STLs and checks closed shells, areas, overlaps, base footprint and the
-          top-down raster against the SVG.</p>
-        <button type="button" class="run" id="verify-run">Run verify</button>
+    <section class="panel" id="panel-verify">
+      <div class="split">
+        <div class="card options">
+          <h2>Verify</h2>
+          <p class="hint">Re-reads the STLs and checks closed shells, areas, overlaps, base footprint and the
+            top-down raster against the SVG.</p>
+          <button type="button" class="run" id="verify-run">Run verify</button>
+        </div>
+        <div class="card result">
+          <h2>Result</h2>
+          <div id="verify-banner" class="banner" hidden></div>
+          <ul id="checks" class="checks"></ul>
+          <figure class="preview" id="verify-card" hidden>
+            <img id="verify-img" alt="raster comparison">
+            <figcaption>Red = pixels that differ away from edges</figcaption>
+          </figure>
+        </div>
       </div>
-      <div class="card result">
-        <h2>Result</h2>
-        <div id="verify-banner" class="banner" hidden></div>
-        <ul id="checks" class="checks"></ul>
-        <figure class="preview" id="verify-card" hidden>
-          <img id="verify-img" alt="raster comparison">
-          <figcaption>Red = pixels that differ away from edges</figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <details class="log" id="log-box">
-    <summary>Log <span id="log-state"></span></summary>
-    <pre id="log"></pre>
-  </details>
-</main>
+    <details class="log" id="log-box">
+      <summary>Log <span id="log-state"></span></summary>
+      <pre id="log"></pre>
+    </details>
+  </main>
 
-<div id="toast" class="toast" hidden></div>
-<script src="/static/app.js"></script>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
 </body>
+
 </html>

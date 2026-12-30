@@ -59,13 +59,27 @@ if a.base_colour == "none":
     t = 0
 
 height = None if a.width else (a.height or 200)
+
+
+def kept(geoms, base_c, t):
+    # colours printed at full size in the multicolour job; the rest are glue-ons that give way to --offset
+    keep = {base_c} if t > 0 else set()
+    if keep_arg:
+        keep |= set(keep_arg)
+    elif a.print_colours:
+        rest = [k for k in sorted(geoms, key=lambda k: -geoms[k].area) if k not in keep]
+        keep |= set(rest[:max(0, a.print_colours - len(keep))])
+    return keep
+
+
 if a.merge_small > 0:
     # the simplified artwork becomes the build's source, so verify.py checks the parts against what was really built
     art = load_colours(a.svg)
     limit = a.merge_small / svg_to_size(art, a.width, height)[1]
     root = ET.parse(a.svg).getroot()
     a.svg = os.path.join(a.outdir, "simplified.svg")
-    write_svg(a.svg, merge_small(art, limit, base_of(art, a.base_colour, t)), root)
+    base_c = base_of(art, a.base_colour, t)
+    write_svg(a.svg, merge_small(art, limit, kept(art, base_c, t), base_c), root)
 geoms, s, centre = svg_to_size(load_colours(a.svg), a.width, height)
 GRID = 1e-4  # mm. STL stores float32: vertices closer than ~1e-5 mm collapse on export and break the seams, so snap to a grid
 snap = lambda g: shapely.set_precision(g, GRID)
@@ -73,13 +87,7 @@ geoms = {k: snap(v.buffer(a.close).buffer(-a.close)) for k, v in geoms.items()}
 geoms = {k: v for k, v in geoms.items() if not v.is_empty}
 
 base_c = base_of(geoms, a.base_colour)
-# colours printed at full size in the multicolour job; the rest are glue-ons that give way to --offset
-keep = {base_c} if t > 0 else set()
-if keep_arg:
-    keep |= set(keep_arg)
-elif a.print_colours:
-    rest = [k for k in sorted(geoms, key=lambda k: -geoms[k].area) if k not in keep]
-    keep |= set(rest[:max(0, a.print_colours - len(keep))])
+keep = kept(geoms, base_c, t)
 unknown = set(keep_arg) - set(geoms)
 if unknown:
     print(f"warning: --keep-colours names colours not in the artwork: {', '.join(sorted(unknown))}", file=sys.stderr)
